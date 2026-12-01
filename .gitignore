@@ -1,0 +1,11 @@
+# 게임에 쓰이지 않는 원본 이미지 (용량 큼)
+assets/originals/
+
+# 개인 개발 설정
+.claude/
+
+# OS / 편집기 잡파일
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp

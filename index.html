@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>내시경 귀청소 & 전문 메디컬 ASMR 클리닉 - Ear Cleaning Clinic Master</title>
+  <link rel="stylesheet" href="style.css?v=20261201e">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="game-container">
+    <!-- 상단 HUD 바 -->
+    <header id="hud-top">
+      <div class="hud-item patient-info">
+        <span class="badge" id="phase-badge">1단계: 대만식 외이 스파</span>
+        <span id="patient-name">#01 베트남 이발소 귓털 엉킴 귀지</span>
+      </div>
+
+      <!-- 남은 총 행동 횟수 -->
+      <div class="hud-item moves-meter-box" id="moves-container">
+        <span class="badge badge-moves">REMAINING MOVES</span>
+        <div class="moves-display">
+          <span id="moves-val">22</span>
+          <span class="moves-max" id="moves-max">/ 22</span>
+        </div>
+      </div>
+
+      <div class="hud-item pain-meter-box" id="pain-box">
+        <span class="badge" id="meter-label">TENSION / 긴장도</span>
+        <div class="meter-bar">
+          <div id="pain-fill" style="width: 100%;"></div>
+        </div>
+        <span id="pain-text">100%</span>
+      </div>
+
+      <div class="hud-item clean-meter-box" id="clean-box">
+        <span class="badge">CLEAN</span>
+        <div class="meter-bar clean">
+          <div id="clean-fill" style="width: 0%;"></div>
+        </div>
+        <span id="clean-text">0%</span>
+      </div>
+
+      <div class="hud-actions">
+        <button id="btn-stage-select" class="hud-btn" title="환자/스테이지 선택">📋</button>
+        <button id="btn-sound-toggle" class="hud-btn" title="사운드 ON/OFF">🔊</button>
+        <button id="btn-restart" class="hud-btn" title="현재 스테이지 다시하기">🔄</button>
+      </div>
+    </header>
+
+    <!-- 중앙 메인 뷰포트 (외이 릴랙싱 & 귓속 내시경) -->
+    <main id="viewport-wrapper">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- 내시경 렌즈 오버레이 (Procedure 페이즈 시 활성화) -->
+      <div id="endoscope-overlay" class="hidden">
+        <div class="reticle-center"></div>
+        <div class="reticle-line h"></div>
+        <div class="reticle-line v"></div>
+        <div class="lens-glare"></div>
+        <div class="cam-recording-tag">
+          <span class="rec-dot"></span> HD REC [CAM 01]
+        </div>
+        <div class="magnification-tag" id="mag-tag">4.8x ZOOM / 4K 60FPS</div>
+
+        <!-- 카메라 렌즈 침/점액 오염 이펙트 레이어 (기괴한 괴물 거부 시) -->
+        <div id="lens-splat-overlay" class="lens-splat hidden">
+          <canvas id="splat-canvas" width="600" height="400"></canvas>
+        </div>
+
+        <!-- 귓속을 자유롭게 유영하는 귀여운 식신 주황 몬스터 (Fluffy Monster) -->
+        <div id="giant-feeder-container" class="roaming-monster-container">
+          <!-- 머리 위에 떠 있는 작은 식신 상태 HUD 말풍선 -->
+          <div class="entity-hud monster-bubble-hud">
+            <div class="entity-hud-header">
+              <span class="entity-hud-tag"><span class="pulse-dot"></span> 🍊 주황 식신 몬스터</span>
+              <span id="giant-hunger-status" class="entity-state-pill open">입 벌림 👄</span>
+            </div>
+            <div class="entity-hud-meter">
+              <div class="entity-meter-track">
+                <div class="entity-meter-fill" id="giant-fullness-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+            <div class="entity-hud-stats">
+              <span id="giant-fed-count">섭취 0개</span>
+              <span id="giant-cycle-timer" class="cycle-timer">다뭄까지 4.5s</span>
+              <span id="giant-fed-weight">0.00g</span>
+            </div>
+          </div>
+
+          <!-- 자유롭게 둥둥 떠다니며 입을 벌리고 닫는 몬스터 본체 캔버스 -->
+          <div class="monster-anchor" id="giant-mouth-target" title="입이 열려있을 때 핀셋으로 귀지를 입안에 쏙 넣어주세요! 🍊">
+            <canvas id="entity-canvas" width="220" height="220"></canvas>
+            <div class="mouth-warning-label" id="mouth-warning-label">OPEN</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1단계: 외이 스파 전용 미션 & 릴랙싱 가이드 오버레이 -->
+      <div id="spa-missions-container">
+        <div class="missions-header">
+          <span class="missions-icon">📋</span>
+          <span class="missions-title">외이 림프 & 스파 처방전 (완수 시 외이도 진입)</span>
+          <span class="mission-score" id="mission-score">⭐ 0점</span>
+        </div>
+        <div class="missions-list" id="missions-list">
+          <!-- JS 동적 렌더링: 미션 목록 -->
+        </div>
+      </div>
+
+      <!-- 릴랙싱 가이드 팁 오버레이 -->
+      <div id="relax-guide-banner">
+        <span class="pulse-icon">🫧</span>
+        <span id="relax-guide-text">처방전의 도구 미션을 모두 달성하여 귓바퀴를 완벽하게 이완시켜 주세요!</span>
+      </div>
+
+      <!-- 플로팅 알림/피드백 메시지 -->
+      <div id="feedback-layer"></div>
+
+      <!-- 손님 리액션 말풍선 -->
+      <div id="dialog-bubble" class="hidden">
+        <span id="dialog-text">아.. 조금 아파요 살살 해주세요 🥺</span>
+      </div>
+    </main>
+
+    <!-- 하단 전문 도구 선택 트레이 (페이즈별 최적화 도구군) -->
+    <footer id="tool-tray">
+      <!-- 1단계: 외이 마사지 & 스파 도구 (5종 풀세트) -->
+      <div class="tool-list" id="tools-relax">
+        <button class="tool-btn active" data-tool="cloud_knife" title="구름칼 (雲刀): 귓바퀴 각질과 솜털을 사각사각 긁어내는 전통 채이르 면도칼입니다">
+          <div class="tool-icon">🪒</div>
+          <span class="tool-name">구름칼 면도</span>
+          <span class="tool-hint">사각사각 각질정리</span>
+        </button>
+
+        <button class="tool-btn" data-tool="roller" title="편백 롤러 마사지봉: 귓바퀴와 림프선을 드르륵 굴려 뭉친 근육을 깊게 풀어줍니다">
+          <div class="tool-icon">🪵</div>
+          <span class="tool-name">편백 롤러</span>
+          <span class="tool-hint">드르륵 림프 롤링</span>
+        </button>
+
+        <button class="tool-btn" data-tool="foam_brush" title="대만식 버블 폼 브러시: 귓바퀴에 거품을 올려 자글자글 톡톡 터지는 탄산 거품 ASMR을 선사합니다">
+          <div class="tool-icon">🫧</div>
+          <span class="tool-name">버블 폼 브러시</span>
+          <span class="tool-hint">자글자글 거품 세척</span>
+        </button>
+
+        <button class="tool-btn" data-tool="cotton" title="소독솜: 버블 폼 브러시로 올린 거품을 알코올 솜으로 깨끗이 닦아냅니다">
+          <div class="tool-icon">🧻</div>
+          <span class="tool-name">소독솜</span>
+          <span class="tool-hint">거품 닦아내기</span>
+        </button>
+
+        <button class="tool-btn" data-tool="guasha" title="옥 괄사 지압기: 귓바퀴 테두리와 귓불을 부드럽게 긁어 시원한 림프 순환과 긴장 완화를 줍니다">
+          <div class="tool-icon">🪨</div>
+          <span class="tool-name">옥 괄사 스톤</span>
+          <span class="tool-hint">귀 지압 & 림프 긁기</span>
+        </button>
+
+        <button class="tool-btn" data-tool="feather" title="채이르 공작 깃털: 귓바퀴를 살랑살랑 간지럽혀 나른한 팅글을 선사합니다">
+          <div class="tool-icon">🪶</div>
+          <span class="tool-name">채이르 깃털</span>
+          <span class="tool-hint">살랑살랑 팅글</span>
+        </button>
+
+        <button class="tool-btn" data-tool="tuning_fork" title="소리굽쇠 진동침: 귓바퀴를 꾹 누르고 있으면 432Hz 공명 진동이 퍼집니다">
+          <div class="tool-icon">🔔</div>
+          <span class="tool-name">소리굽쇠 진동</span>
+          <span class="tool-hint">꾹 눌러 432Hz 공명</span>
+        </button>
+      </div>
+
+      <!-- 2단계: 정밀 시술 도구 (8종 전문 풀세트) -->
+      <div class="tool-list hidden" id="tools-procedure">
+        <button class="tool-btn active" data-tool="pick" title="귀이개: 귓벽 귀지를 긁거나 암석 귀지를 톡톡 쳐서 금을 냅니다">
+          <div class="tool-icon">🥄</div>
+          <span class="tool-name">귀이개</span>
+          <span class="tool-hint">긁기 & 금내기</span>
+        </button>
+
+        <button class="tool-btn" data-tool="tweezers" title="악어 핀셋: 분리된 귀지/쪼개진 파편/원통형 귀지를 꽉 집어 꺼냅니다">
+          <div class="tool-icon">🤏</div>
+          <span class="tool-name">악어 핀셋</span>
+          <span class="tool-hint">집어서 적출</span>
+        </button>
+
+        <button class="tool-btn" data-tool="scissors" title="미세 의료 가위: 귓털에 거미줄처럼 엉킨 귀지의 털을 싹둑싹둑 잘라 분리합니다">
+          <div class="tool-icon">✂️</div>
+          <span class="tool-name">미세 가위</span>
+          <span class="tool-hint">엉킨 귓털 싹둑</span>
+        </button>
+
+        <button class="tool-btn" data-tool="extractor" title="피지/낭종 압출기: 귓벽 블랙헤드와 거대 피지낭종을 꾹 눌러 짜냅니다">
+          <div class="tool-icon">🔘</div>
+          <span class="tool-name">피지 압출기</span>
+          <span class="tool-hint">블랙헤드/낭종 쏙!</span>
+        </button>
+
+        <!-- 연화제 드롭 (전용 잔여 방울 수 배지) -->
+        <button class="tool-btn" data-tool="drops" id="tool-btn-drops" title="연화제: 돌처럼 굳은 거대 귀지를 거품으로 불립니다 (전용 수량 제한)">
+          <div class="tool-icon">💧</div>
+          <span class="tool-name">연화제 드롭</span>
+          <span class="tool-ammo-badge" id="drops-ammo-badge">3방울 남음</span>
+          <span class="tool-hint">거품 불리기</span>
+        </button>
+
+        <button class="tool-btn" data-tool="suction" title="석션기: 튀어나온 피지, 곰팡이 포자, 잔여물을 슈우욱 흡입합니다">
+          <div class="tool-icon">💨</div>
+          <span class="tool-name">흡입 석션</span>
+          <span class="tool-hint">피지/가루 흡입</span>
+        </button>
+
+        <button class="tool-btn" data-tool="swab" title="소독약 & 회전면봉: 귓벽을 칙칙 뿌리고 닦아 핑크빛 광채를 냅니다">
+          <div class="tool-icon">🥢</div>
+          <span class="tool-name">소독 & 면봉</span>
+          <span class="tool-hint">뽀득 귓벽 광채</span>
+        </button>
+
+        <button class="tool-btn" data-tool="tuning_fork" title="소리굽쇠 진동침: 귓속에 432Hz 공명 진동을 직접 전달하여 뇌가 녹는 팅글을 줍니다">
+          <div class="tool-icon">🔔</div>
+          <span class="tool-name">소리굽쇠 진동</span>
+          <span class="tool-hint">432Hz 공명 팅글</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- 스테이지 선택 모달 (7대 충격적 임상 케이스) -->
+    <div id="modal-stage-select" class="modal hidden">
+      <div class="modal-content stage-select-box">
+        <div class="sparkle-header">📋 PATIENT CLINICAL CASES 📋</div>
+        <h2>진료할 환자 케이스 선택</h2>
+        <p class="subtitle">다채롭고 충격적인 실제 이비인후과 & 채이르 케이스를 선택하세요</p>
+        
+        <div class="stage-case-list" id="stage-case-list">
+          <!-- 동적 생성 -->
+        </div>
+
+        <button id="btn-close-stage-select" class="btn-secondary" style="margin-top: 15px;">닫기</button>
+      </div>
+    </div>
+
+    <!-- 스테이지 클리어 / 결과 모달 -->
+    <div id="modal-clear" class="modal hidden">
+      <div class="modal-content">
+        <div class="sparkle-header">✨ CLINIC CARE COMPLETE ✨</div>
+        <h2 id="modal-title">완벽하게 치료 완료!</h2>
+        <p id="modal-desc">대만식 거품 괄사 스파와 정밀 치료를 완벽하게 마쳤습니다!</p>
+        
+        <div class="result-stats">
+          <div class="stat-card">
+            <span class="stat-label">청결도</span>
+            <span class="stat-val" id="stat-clean">100%</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">손님 만족도</span>
+            <span class="stat-val" id="stat-satisfaction">⭐⭐⭐⭐⭐</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">남은 도구 횟수</span>
+            <span class="stat-val" id="stat-remaining-moves">7회 남음</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">거인이 먹은 양</span>
+            <span class="stat-val" id="stat-weight">0.00 g</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">총점 (미션 보너스 포함)</span>
+            <span class="stat-val" id="stat-score">0점</span>
+          </div>
+        </div>
+
+        <div class="modal-buttons">
+          <button id="btn-next-stage" class="btn-primary">다음 환자 진료하기 ➡️</button>
+          <button id="btn-replay-stage" class="btn-secondary">이 환자 다시 진료하기 🔄</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 실패 모달 -->
+    <div id="modal-fail" class="modal hidden">
+      <div class="modal-content fail-box">
+        <div class="sparkle-header warning">⚠️ ACTION LIMIT EXCEEDED ⚠️</div>
+        <h2>도구 사용 횟수 초과!</h2>
+        <p class="fail-desc">환자의 귀가 너무 피로해져서 진료가 중단되었습니다 😵<br>가위, 구름칼, 핀셋, 연화제를 더 전략적으로 조합해 보세요!</p>
+        
+        <div class="result-stats">
+          <div class="stat-card">
+            <span class="stat-label">달성 청결도</span>
+            <span class="stat-val" id="fail-clean">65%</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">남은 횟수</span>
+            <span class="stat-val warning">0회</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">진료 결과</span>
+            <span class="stat-val warning">치료 미완료</span>
+          </div>
+        </div>
+
+        <div class="modal-buttons">
+          <button id="btn-retry-fail" class="btn-primary">다시 도전하기 🔄</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 인트로 / 시작 화면 모달 -->
+    <div id="modal-start" class="modal">
+      <div class="modal-content start-box">
+        <div class="clinic-badge">ENT CLINIC X TAIWANESE SPA ASMR</div>
+        <h2>내시경 귀청소 & 전문 메디컬 클리닉</h2>
+        <p class="subtitle">구름칼 면도 · 편백 롤러 · 미세 가위 · 양파껍질 각질 & 원통형 귀지</p>
+        
+        <div class="feature-guide">
+          <div class="guide-item">
+            <span class="g-icon">🪒</span>
+            <div><strong>구름칼 면도 & 편백 롤러:</strong> 1단계에서 구름칼로 사각사각 귓바퀴를 밀고 롤러로 시원하게 마사지하여 긴장을 0%로 풉니다!</div>
+          </div>
+          <div class="guide-item">
+            <span class="g-icon">✂️</span>
+            <div><strong>미세 의료 가위:</strong> 베트남 이발소 스타일! 귓털에 엉킨 거미줄 귀지의 털을 삭둑 잘라 적출합니다.</div>
+          </div>
+          <div class="guide-item">
+            <span class="g-icon">🧅</span>
+            <div><strong>양파껍질 각질 & 원통형 귀지:</strong> 귓벽 전체를 둘러싼 얇은 각질 시트를 스르륵 벗겨내고, 귓구멍 모형 대왕귀지를 적출하세요!</div>
+          </div>
+          <div class="guide-item">
+            <span class="g-icon">💧</span>
+            <div><strong>연화제 수량 제한:</strong> 만능 약물은 <strong>스테이지당 2~4방울 한정!</strong> 전략적으로 투여하세요!</div>
+          </div>
+        </div>
+
+        <p class="audio-tip">🎧 <strong>이어폰 착용 필수!</strong><br>(사각사각 구름칼 면도, 가위 싹둑, 거품 버블, 피지 팝, 소리굽쇠 입체 음향)</p>
+
+        <button id="btn-game-start" class="btn-primary pulse">클리닉 입장 및 진료 시작 🎧</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="audio.js?v=20261201e"></script>
+  <script src="game.js?v=20261201e"></script>
+</body>
+</html>
