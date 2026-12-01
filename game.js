@@ -949,46 +949,11 @@
       const cy = rect.height / 2;
       const wanderRadius = Math.min(cx, cy) * 0.72;
 
-      // 활동 구역: 화면 우측 하단 모서리 (귀지가 모인 중앙을 가리지 않음)
-      const zoneL = Math.max(cx + 60, rect.width - 380);
-      const zoneR = rect.width - 100;
-      const zoneT = Math.max(cy + 20, rect.height - 230);
-      const zoneB = rect.height - 110;
-
-      // 핀셋으로 귀지를 집고 있으면 구역 안에서 귀지 쪽으로 살짝 다가옴
-      if (grippedWax && monsterState !== 'CLOSED') {
-        const toWaxX = grippedWax.x - monsterPos.x;
-        const toWaxY = (grippedWax.y - 40) - monsterPos.y;
-        const dist = Math.hypot(toWaxX, toWaxY);
-        if (dist > 80) {
-          monsterPos.x += (toWaxX / dist) * 1.2;
-          monsterPos.y += (toWaxY / dist) * 1.2;
-        }
-      } else {
-        // 평상시: 구역 안에서 좌우로 천천히 왔다갔다 (위아래는 살짝만)
-        const time = Date.now() * 0.001;
-        const targetX = zoneL + (zoneR - zoneL) * (0.5 + 0.5 * Math.sin(time * 0.35));
-        const targetY = zoneT + (zoneB - zoneT) * (0.5 + 0.5 * Math.sin(time * 0.6 + 1));
-
-        monsterPos.x += (targetX - monsterPos.x) * 0.03;
-        monsterPos.y += (targetY - monsterPos.y) * 0.03;
-      }
-      monsterPos.x = Math.max(zoneL, Math.min(zoneR, monsterPos.x));
-      monsterPos.y = Math.max(zoneT, Math.min(zoneB, monsterPos.y));
-
-      // 귀지 위에 겹치면 반투명하게 (핀셋으로 먹이 주는 중에는 선명하게)
-      let nearWax = false;
-      if (!grippedWax) {
-        for (const wx of currentWaxes) {
-          if (wx.isRemoved) continue;
-          if (Math.hypot(wx.x - monsterPos.x, wx.y - monsterPos.y) < 90 + (wx.size || 40) * 0.8) { nearWax = true; break; }
-        }
-      }
-      if (giantMouthTargetEl) giantMouthTargetEl.style.opacity = nearWax ? '0.28' : '1';
-
-      // 화면 이탈 방지
-      monsterPos.x = Math.max(90, Math.min(rect.width - 90, monsterPos.x));
-      monsterPos.y = Math.max(90, Math.min(rect.height - 110, monsterPos.y));
+      // 우측 하단 모서리에 고정 (움직이지 않음, 항상 불투명)
+      const half = (giantMouthTargetEl && giantMouthTargetEl.offsetWidth ? giantMouthTargetEl.offsetWidth : 180) / 2;
+      monsterPos.x = rect.width - half - 16;
+      monsterPos.y = rect.height - half - 24;
+      if (giantMouthTargetEl) giantMouthTargetEl.style.opacity = '1';
 
       // DOM 컨테이너 위치 갱신
       if (giantMouthTargetEl) {
