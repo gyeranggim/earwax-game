@@ -1849,3 +1849,12 @@ h2 {
   .entity-hud-tag, .entity-state-pill { white-space: nowrap; }
   .entity-hud-header { gap: 4px; }
 }
+
+/* 1단계: 도구는 화면 속 가죽 파우치에서 손가락으로 집어 듦 → 하단 버튼 트레이 숨김 */
+body.pouch-mode #tool-tray { display: none; }
+
+/* 도구 파우치 모드: 말풍선이 파우치를 가리거나 터치를 가로채지 않게 */
+body.pouch-mode #dialog-bubble { pointer-events: none; }
+@media (max-width: 600px) {
+  body.pouch-mode.pouch-open #dialog-bubble { bottom: 190px; }
+}

@@ -10,6 +10,9 @@ class AsmrAudio {
     this.isMuted = false;
     this.suctionNode = null;
     this.suctionGain = null;
+    this.peelNode = null;
+    this.peelFilter = null;
+    this.peelGain = null;
     this.initialized = false;
   }
 
@@ -1075,6 +1078,218 @@ class AsmrAudio {
         osc.stop(t + 0.85);
       }, idx * 110);
     });
+  }
+  // ===== 양파껍질 박리음 =====
+  // 핀셋으로 집고 당기는 동안 이어지는 "끄으으윽" 늘어나는 소리 (장력에 따라 높아지고 커짐)
+  startPeelPull(pitch = 1) {
+    if (this.isMuted || this.peelNode) return;
+    this.peelPitch = pitch; // 1 = 양파껍질, 낮을수록 묵직한 대왕귀지
+    this.ensureContext();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const bufferSize = this.ctx.sampleRate * 2;
+    const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const out = noiseBuffer.getChannelData(0);
+    // 약간 거칠고 끊기는 질감 (섬유가 하나씩 떨어지는 느낌)
+    for (let i = 0; i < bufferSize; i++) {
+      out[i] = (Math.random() * 2 - 1) * (Math.random() < 0.08 ? 1 : 0.35);
+    }
+    this.peelNode = this.ctx.createBufferSource();
+    this.peelNode.buffer = noiseBuffer;
+    this.peelNode.loop = true;
+    this.peelFilter = this.ctx.createBiquadFilter();
+    this.peelFilter.type = 'bandpass';
+    this.peelFilter.frequency.setValueAtTime(900 * pitch, t);
+    this.peelFilter.Q.setValueAtTime(4, t);
+    this.peelGain = this.ctx.createGain();
+    this.peelGain.gain.setValueAtTime(0.001, t);
+    this.peelNode.connect(this.peelFilter);
+    this.peelFilter.connect(this.peelGain);
+    this.peelGain.connect(this.masterGain);
+    this.peelNode.start();
+  }
+
+  setPeelTension(tension, speed = 0) {
+    if (!this.peelNode || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const k = Math.max(0, Math.min(1.3, tension));
+    const moving = Math.min(1, speed / 3);
+    this.peelFilter.frequency.setTargetAtTime((700 + k * 2200) * (this.peelPitch || 1), t, 0.05);
+    this.peelGain.gain.setTargetAtTime(0.02 + 0.22 * k * (0.35 + 0.65 * moving), t, 0.05);
+  }
+
+  stopPeelPull() {
+    if (!this.peelNode || !this.ctx) return;
+    const node = this.peelNode;
+    const gain = this.peelGain;
+    this.peelNode = null;
+    try {
+      gain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.03);
+      setTimeout(() => {
+        try { node.stop(); node.disconnect(); } catch (e) { /* 이미 정지 */ }
+      }, 150);
+    } catch (e) { /* 무시 */ }
+  }
+
+  // 통째로 빠지는 순간: 짧고 묵직한 "툭" + 스르륵 꼬리
+  playPeelSnap() {
+    if (this.isMuted) return;
+    this.ensureContext();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(70, t + 0.12);
+    og.gain.setValueAtTime(0.5, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(og);
+    og.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.18);
+
+    const dur = 0.22;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const o = buf.getChannelData(0);
+    for (let i = 0; i < o.length; i++) o[i] = (Math.random() * 2 - 1) * (1 - i / o.length);
+    const n = this.ctx.createBufferSource();
+    n.buffer = buf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.setValueAtTime(2500, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    n.start(t);
+    n.stop(t + dur);
+  }
+
+  // 찢어지는 순간: 날카롭고 거친 "찌직"
+  playPeelTear() {
+    if (this.isMuted) return;
+    this.ensureContext();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const dur = 0.18;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const o = buf.getChannelData(0);
+    for (let i = 0; i < o.length; i++) {
+      o[i] = (Math.random() * 2 - 1) * (Math.random() < 0.2 ? 1 : 0.25);
+    }
+    const n = this.ctx.createBufferSource();
+    n.buffer = buf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(3200, t);
+    f.frequency.exponentialRampToValueAtTime(1200, t + dur);
+    f.Q.setValueAtTime(2, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    n.start(t);
+    n.stop(t + dur);
+  }
+  // ===== 대왕귀지 통째로 뽑기 =====
+  // 당기는 중 걸리는 "끄윽" (낮고 짧은 마찰음)
+  playCastCreak(intensity = 1) {
+    if (this.isMuted) return;
+    this.ensureContext();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const dur = 0.12 + Math.random() * 0.05;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const o = buf.getChannelData(0);
+    for (let i = 0; i < o.length; i++) {
+      // 일정 간격으로 걸렸다 풀리는 거친 마찰 (스틱-슬립)
+      const stick = (i % 220) < 40 ? 1 : 0.3;
+      o[i] = (Math.random() * 2 - 1) * stick;
+    }
+    const n = this.ctx.createBufferSource();
+    n.buffer = buf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(320 + Math.random() * 120, t);
+    f.Q.setValueAtTime(3, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.35 * intensity, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    n.start(t);
+    n.stop(t + dur);
+  }
+
+  // 통째로 빠지는 순간: 묵직한 "뽁!" (낮은 쿵 + 공기 빠지는 소리)
+  playCastPop() {
+    if (this.isMuted) return;
+    this.ensureContext();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    // 1) 깊은 "뽁"
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, t);
+    osc.frequency.exponentialRampToValueAtTime(55, t + 0.18);
+    og.gain.setValueAtTime(0.75, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    osc.connect(og);
+    og.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.27);
+    // 2) 진공이 풀리며 공기가 들어오는 "쉬익"
+    const dur = 0.45;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const o = buf.getChannelData(0);
+    for (let i = 0; i < o.length; i++) o[i] = (Math.random() * 2 - 1);
+    const n = this.ctx.createBufferSource();
+    n.buffer = buf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(600, t + 0.02);
+    f.frequency.exponentialRampToValueAtTime(3500, t + dur);
+    f.Q.setValueAtTime(1.2, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.22, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    n.start(t);
+    n.stop(t + dur);
+  }
+
+  // 막힌 귀: 모든 소리를 먹먹하게 (on) / 뻥 뚫리면 맑게 (off)
+  // 처음 쓸 때 masterGain 뒤에 저역통과 필터를 끼워 넣음 (평소엔 완전히 열려 있음)
+  setMuffle(on, rampSec = 0.4) {
+    if (!this.ctx || !this.masterGain) {
+      return false; // 아직 소리 잠금 해제 전
+    }
+    if (!this.muffleFilter) {
+      this.muffleFilter = this.ctx.createBiquadFilter();
+      this.muffleFilter.type = 'lowpass';
+      this.muffleFilter.frequency.setValueAtTime(20000, this.ctx.currentTime);
+      this.muffleFilter.Q.setValueAtTime(0.7, this.ctx.currentTime);
+      try { this.masterGain.disconnect(); } catch (e) { /* 연결 없음 */ }
+      this.masterGain.connect(this.muffleFilter);
+      this.muffleFilter.connect(this.ctx.destination);
+    }
+    const t = this.ctx.currentTime;
+    const freq = this.muffleFilter.frequency;
+    freq.cancelScheduledValues(t);
+    freq.setValueAtTime(freq.value, t);
+    freq.exponentialRampToValueAtTime(on ? 500 : 20000, t + Math.max(0.02, rampSec));
+    return true;
   }
 }
 
