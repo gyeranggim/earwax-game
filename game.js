@@ -7371,7 +7371,13 @@
     doneScore: 300,      // 전부 뺐을 때 보너스
     maxZoom: 1.3,        // 넓은 화면에서 사진을 화면 높이 맞춤보다 최대 몇 배까지 키울지
     fadeInMs: 700,       // 들어올 때 어둠이 걷히는 시간
-    outMs: 1100          // 끝나고 내시경으로 넘어가는 줌 시간
+    outMs: 1100,         // 끝나고 내시경으로 넘어가는 줌 시간
+    liftLen: 0.4,        // 핀셋으로 가장자리를 집어 안쪽으로 이만큼(R배) 당기면 그 구역이 끝까지 말려 올라옴
+    liftSpread: [1, 0.9, 0.5], // 집은 구역과 양옆 1칸·2칸이 같이 말리는 비율
+    liftSlip: 1.3,       // 가장자리를 집어 당길 때 이 배수(× 끊어짐 속도)보다 휙 당기면 미끄러짐
+    gooCount: [2, 4],    // 막 위에 놓이는 끈적한 귀지 덩어리 수
+    gooSize: 0.075,      // 덩어리 반지름 (R배)
+    gooScore: 40         // 덩어리를 퍼내 벽 밖으로 끌어냈을 때 점수
   };
   let closeup = null;
 
@@ -7382,7 +7388,7 @@
     const rnd = mulberry32(hashStr('closeup' + currentStageIndex + '#' + stageSeed));
     const N = 96;
     const rimJag = [], gapJag = [];
-    for (let i = 0; i < N; i++) { rimJag.push(0.96 + (rnd() - 0.5) * 0.06); gapJag.push(1 + (rnd() - 0.5) * 0.35); }
+    for (let i = 0; i < N; i++) { rimJag.push(0.94 + (rnd() - 0.5) * 0.13); gapJag.push(1 + (rnd() - 0.5) * 0.35); }
     // 이웃과 섞어 부드럽게
     const smooth = arr => arr.map((v, i) => (arr[(i + N - 1) % N] + v * 2 + arr[(i + 1) % N]) / 4);
     const speck = [], folds = [], cracks = [];
@@ -7396,7 +7402,10 @@
       roll: new Array(C.segments).fill(0),
       t0: performance.now(), outT0: 0,
       gone: new Array(C.segments).fill(false),
-      grip: null, held: null, falling: [], crumbs: [], sucking: false,
+      grip: null, held: null, falling: [], crumbs: [], sucking: false, hook: null,
+      goo: (() => { const n = C.gooCount[0] + Math.floor(rnd() * (C.gooCount[1] - C.gooCount[0] + 1)); const arr = [];
+        for (let k = 0; k < n; k++) { const a = rnd() * Math.PI * 2, r = 0.52 + rnd() * 0.22; arr.push({ a, r, a0: a, r0: r, s: C.gooSize * (0.85 + rnd() * 0.4) }); }
+        return arr; })(),
       tool: 'pick', lastSound: 0, doneAt: 0, tearShake: 0, readySaid: false
     };
 
@@ -7407,7 +7416,7 @@
     resizeCanvas(); // 도구 줄이 사라져 캔버스가 커졌으니 그림 크기도 다시 맞춤
     setTool('cloud_knife');
     showCloseupTools(true);
-    setTimeout(() => showDialog('귓구멍 벽에 귀지 막이 빙 둘러 붙어 있어요! 오른쪽에서 도구를 고르세요 — 🥄 귀이개로 가장자리를 긁어 들어올리고, 🤏 핀셋으로 잡아당기면 통째로 쑥 빠져요', 5200), 500);
+    setTimeout(() => showDialog('귓구멍 벽에 노란 귀지 막이 붙어 있어요! 🤏 핀셋으로 가장자리를 집어 안쪽으로 당기거나 🥄 귀이개로 긁어 들어올린 뒤 잡아당기면 통째로 쑥 빠져요. 끈적한 덩어리는 🥄 귀이개로 걸어 밖으로 퍼내세요', 6200), 500);
   }
 
   // 화면 위의 귓구멍 위치와 사진 배치
@@ -7569,10 +7578,10 @@
     // 3) 황금빛 반투명 막 (틈과 바깥 테두리 사이 고리)
     ctx.beginPath(); loop(outer); loop(gap.slice().reverse());
     g = ctx.createRadialGradient(G.hx, G.hy, G.R * 0.1, G.hx, G.hy, G.R * 1.0);
-    g.addColorStop(0, 'rgba(80, 48, 10, 0.92)');
-    g.addColorStop(0.35, 'rgba(140, 95, 22, 0.88)');
-    g.addColorStop(0.7, 'rgba(212, 166, 55, 0.8)');
-    g.addColorStop(1, 'rgba(242, 216, 128, 0.7)');
+    g.addColorStop(0, 'rgba(120, 82, 14, 0.78)');
+    g.addColorStop(0.35, 'rgba(188, 140, 26, 0.72)');
+    g.addColorStop(0.7, 'rgba(236, 196, 60, 0.66)');
+    g.addColorStop(1, 'rgba(252, 232, 120, 0.55)');
     ctx.fillStyle = g;
     ctx.fill('evenodd');
     ctx.save();
@@ -7632,8 +7641,8 @@
       ctx.fill('evenodd');
     };
     band((k, w) => w * 1.25, (k, w) => w * 0.75, 1.5, 2.5, 'rgba(45, 18, 8, 0.28)');           // 벽에 드리운 그림자
-    band((k, w) => w,        () => 0,            0, 0,   'rgb(112, 68, 12)');                   // 어두운 바깥 가장자리
-    band((k, w) => w * 0.78, (k, w) => -w * 0.04, 0, 0,  'rgb(198, 144, 40)');                  // 황금빛 몸통
+    band((k, w) => w,        () => 0,            0, 0,   'rgb(158, 108, 16)');                   // 어두운 바깥 가장자리
+    band((k, w) => w * 0.78, (k, w) => -w * 0.04, 0, 0,  'rgb(238, 196, 58)');                  // 황금빛 몸통
     band((k, w) => w * 0.4,  (k, w) => -w * 0.14, -0.5, 0, 'rgba(255, 236, 156, 0.92)');         // 말려 올라온 윗면 하이라이트
     band((k, w) => Math.max(1, w * 0.1), (k, w) => -w * 0.34, 0, 0, 'rgba(84, 48, 6, 0.65)');   // 안쪽으로 말려 들어가는 골
     ctx.restore(); // 남은 올 클립 끝
@@ -7845,6 +7854,25 @@
       drawWaxStrip(G, f.seg, { x: f.ox, y: f.oy }, f.peel, Math.max(0, f.alpha) * (f.part ? 0.8 : 1));
     }
 
+    // 막 위의 끈적한 귀지 덩어리 (귀이개로 걸어 퍼냄)
+    closeup.goo.forEach(b => {
+      const p = cuPt(G, b.a, b.r), rad = b.s * G.R;
+      if (closeup.hook === b) {
+        const p0 = cuPt(G, b.a0, b.r0);
+        ctx.strokeStyle = 'rgba(232, 150, 30, 0.7)'; ctx.lineWidth = Math.max(2, rad * 0.5); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      }
+      const gg = ctx.createRadialGradient(p.x - rad * 0.35, p.y - rad * 0.4, rad * 0.1, p.x, p.y, rad * 1.1);
+      gg.addColorStop(0, 'rgba(255, 214, 90, 0.97)');
+      gg.addColorStop(0.55, 'rgba(235, 150, 28, 0.95)');
+      gg.addColorStop(1, 'rgba(170, 85, 10, 0.92)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, rad * 1.15, rad * 0.9, 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 236, 170, 0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 240, 0.85)';
+      ctx.beginPath(); ctx.ellipse(p.x - rad * 0.35, p.y - rad * 0.4, rad * 0.32, rad * 0.16, -0.5, 0, Math.PI * 2); ctx.fill();
+    });
+
     // 벽에 남은 가루 (흡입기로 빨아들임)
     closeup.crumbs.forEach(c => {
       const p = cuPt(G, c.a, c.r), rad = c.s * G.R;
@@ -7903,9 +7931,18 @@
     const rect = canvas.getBoundingClientRect();
     const G = closeupGeom(rect);
     const i = cuReadyNear(G, mouse.x, mouse.y, mouse.isTouch ? 1.6 : 1); // 손가락은 마우스보다 덜 정확하니 터치는 넉넉하게
+    // 아직 안 말린 가장자리라도 핀셋으로 바로 집어 안쪽으로 당기면 접히며 들림
     if (i < 0 && !closeup.gone.every(Boolean)) {
-      if (!cuWholeReady()) showDialog('아직 덜 말렸어요! 🥄 귀이개로 테두리를 더 긁어 들어올린 뒤 집어 보세요');
-      else showDialog('말려 올라온 가장자리를 집어야 해요 🤏 반짝이는 두툼한 부분을 노려보세요');
+      const P = closeupPolar(G, mouse.x, mouse.y), n = closeup.roll.length, seg = Math.floor(cuIdx(P.a, n)) % n;
+      const ro = cuOuter(P.a), band = CLOSEUP.gripBand * (mouse.isTouch ? 1.6 : 1);
+      if (!closeup.gone[seg] && P.r >= ro - band && P.r <= ro + band * 0.75) {
+        closeup.grip = { lift: true, seg, sx: mouse.x, sy: mouse.y, px: mouse.x, py: mouse.y, speed: 0, tension: 0, peel: 0 };
+        window.asmrAudio.playPop(1.4);
+        window.asmrAudio.startPeelPull(0.9);
+        showFloatingFeedback('모서리를 집었다! 안쪽으로 천천히 당겨 들어올리세요 🤏', mouse.x, mouse.y - 30, '#00e676');
+        return;
+      }
+      showDialog(cuWholeReady() ? '말려 올라온 가장자리를 집어야 해요 🤏 반짝이는 두툼한 부분을 노려보세요' : '막의 가장자리를 집어 안쪽으로 당기거나, 🥄 귀이개로 테두리를 긁어 들어올리세요');
     }
     if (i >= 0) {
       closeup.grip = { seg: i, sx: mouse.x, sy: mouse.y, px: mouse.x, py: mouse.y, speed: 0, tension: 0, peel: 0 };
@@ -7940,7 +7977,7 @@
       if (closeup.crumbs.length) showDialog('벽에 가루가 남았어요! 오른쪽에서 💨 흡입기를 골라 빨아들이세요', 3600);
     }
     // 막이 다 빠지고 가루까지 치우면 마무리
-    if (!closeup.doneAt && closeup.gone.every(Boolean) && !closeup.held && !closeup.grip && closeup.crumbs.length === 0) {
+    if (!closeup.doneAt && closeup.gone.every(Boolean) && !closeup.held && !closeup.grip && closeup.crumbs.length === 0 && closeup.goo.length === 0) {
       closeup.doneAt = now;
       score += C.doneScore;
       updateScoreUI();
@@ -7974,6 +8011,44 @@
 
     // 핀셋으로 막 전체를 당기는 중
     const g = closeup.grip;
+    if (g && g.lift) {
+      if (!mouse.isDown) { releaseCloseupGrip(); return; }
+      const fm = Math.hypot(mouse.x - g.px, mouse.y - g.py);
+      g.px = mouse.x; g.py = mouse.y;
+      g.speed = g.speed * 0.6 + fm * 0.4;
+      g.tension = g.speed / (C.tearSpeed * G.R);
+      const P0 = closeupPolar(G, g.sx, g.sy), P1 = closeupPolar(G, mouse.x, mouse.y);
+      const lifted = Math.min(1, Math.max(0, P0.r - P1.r) / C.liftLen);
+      window.asmrAudio.setPeelTension(lifted, g.speed);
+      if (g.tension > C.liftSlip && lifted > 0.08) {
+        // 휙 당기면 미끄러져 놓침
+        const n = closeup.roll.length;
+        for (let d = -2; d <= 2; d++) { const j = (g.seg + d + n * 2) % n; if (!closeup.gone[j]) closeup.roll[j] = Math.max(0, closeup.roll[j] - C.tearUnroll * 0.5); }
+        releaseCloseupGrip();
+        closeup.tearShake = now + 160;
+        tension = Math.min(100, tension + 4);
+        updateTensionUI();
+        window.asmrAudio.playPeelTear();
+        showFloatingFeedback('미끌! 너무 휙 당겼어요 😣', mouse.x, mouse.y - 30, '#ff3d71');
+        return;
+      }
+      const n = closeup.roll.length;
+      C.liftSpread.forEach((k, d) => {
+        [d, -d].forEach((dd, ix) => {
+          if (ix && !d) return;
+          const j = (g.seg + dd + n * 2) % n;
+          if (closeup.gone[j]) return;
+          const before = closeup.roll[j];
+          closeup.roll[j] = Math.max(before, Math.min(1, lifted * k));
+          if (before < C.rollDone && closeup.roll[j] >= C.rollDone) window.asmrAudio.playPop(1.1);
+        });
+      });
+      if (!closeup.readySaid && cuWholeReady()) {
+        closeup.readySaid = true;
+        showDialog('가장자리가 충분히 들렸어요! 말려 올라온 두툼한 부분을 집어 천천히 당기면 통째로 쑥 빠져요 🤏', 4200);
+      }
+      return;
+    }
     if (g) {
       if (!mouse.isDown) { releaseCloseupGrip(); return; }
       const fm = Math.hypot(mouse.x - g.px, mouse.y - g.py);
@@ -8017,7 +8092,35 @@
     }
 
     // 🥄 귀이개로 테두리를 따라 긁기 → 그 구역이 가운데로 말려 올라옴
+    if (closeup.hook && (!mouse.isDown || closeup.tool !== 'pick')) closeup.hook = null;
     if (mouse.isDown && !closeup.held && closeup.tool === 'pick') {
+      // 끈적한 덩어리를 귀이개로 걸어 벽 밖으로 끌어내면 퍼낸 것
+      if (!closeup.hook) {
+        for (const b of closeup.goo) {
+          const bp = cuPt(G, b.a, b.r);
+          if (Math.hypot(mouse.x - bp.x, mouse.y - bp.y) < b.s * G.R * 1.4) {
+            closeup.hook = b;
+            window.asmrAudio.playPop(0.9);
+            showFloatingFeedback('덩어리를 걸었다! 벽 밖으로 천천히 끌어내세요 🥄', mouse.x, mouse.y - 30, '#ffb300');
+            break;
+          }
+        }
+      }
+      if (closeup.hook) {
+        const b = closeup.hook, P = closeupPolar(G, mouse.x, mouse.y);
+        b.a = P.a; b.r = Math.min(P.r, 1.4);
+        if (now - closeup.lastSound > 110) { window.asmrAudio.playScrape(0.5, true); closeup.lastSound = now; }
+        if (b.r > cuRim(b.a) + 0.16) {
+          closeup.goo.splice(closeup.goo.indexOf(b), 1);
+          closeup.hook = null;
+          score += C.gooScore;
+          updateScoreUI();
+          window.asmrAudio.playPop(1.6);
+          showFloatingFeedback('쏙! 끈적한 덩어리를 퍼냈다 +' + C.gooScore, mouse.x, mouse.y - 30, '#00e676');
+          if (!closeup.goo.length) showDialog('덩어리를 다 퍼냈어요!', 2200);
+        }
+        return;
+      }
       const moveDist = Math.hypot(mouse.x - mouse.prevX, mouse.y - mouse.prevY);
       if (moveDist < 0.8) return;
       const P = closeupPolar(G, mouse.x, mouse.y);
