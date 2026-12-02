@@ -1661,14 +1661,16 @@
   }
 
   // 닫힌 입 거부 액션 (Rejection / Bite & Spit / Lens Attack)
-  // 벌칙: 지정한 스테이지에서 입 다문 괴물에게 먹이려 하면, 그 귀지가 복제되어 2배로 늘어남
+  // 벌칙: 3단계(귀내시경, 괴물 등장)에서 입 다문 괴물에게 먹이려 하면, 그 귀지가 복제되어 2배로 늘어남
+  //  - 모든 스테이지(1~7)와 랜덤 진료에 적용. 특정 스테이지에만 걸고 싶으면 stageIds 에 스테이지 번호(id)를 넣음
   //  - 복제본은 이미 떨어진 상태라 핀셋으로 옮기기만 하면 됨 (처음부터 다시 녹이고 깨야 하지는 않음)
   //  - 한 판에 늘어나는 총 개수에 상한이 있음
-  const FEED_PENALTY = { stageId: 3, clones: 1, maxExtra: 6 };
+  const FEED_PENALTY = { stageIds: null, clones: 1, maxExtra: 6 };
   let penaltyExtra = 0;
   function applyFeedPenalty(item) {
     const st = STAGES[currentStageIndex];
-    if (!st || st.id !== FEED_PENALTY.stageId || !item) return false;
+    if (!st || !item || gamePhase !== 'procedure') return false;
+    if (FEED_PENALTY.stageIds && !FEED_PENALTY.stageIds.includes(st.id)) return false;
     let made = 0;
     for (let i = 0; i < FEED_PENALTY.clones && penaltyExtra < FEED_PENALTY.maxExtra; i++) {
       const ang = Math.random() * Math.PI * 2, dist = item.size * 0.55 + 18;
