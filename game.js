@@ -1174,6 +1174,7 @@
   // --- 스테이지 초기화 ---
   function initStage(index) {
     currentStageIndex = index;
+    penaltyExtra = 0;
     // 입문 판정: 입문을 끝낸 적이 없고, (이미 입문을 시작했거나 / 예전 기록이 전혀 없는 새 사람)일 때.
     // 이 기능이 생기기 전부터 하던 사람(기록은 있는데 입문 표시가 없음)은 입문 없이 전부 열림
     const tutSd = getSave();
@@ -1660,6 +1661,33 @@
   }
 
   // 닫힌 입 거부 액션 (Rejection / Bite & Spit / Lens Attack)
+  // 벌칙: 지정한 스테이지에서 입 다문 괴물에게 먹이려 하면, 그 귀지가 복제되어 2배로 늘어남
+  //  - 복제본은 이미 떨어진 상태라 핀셋으로 옮기기만 하면 됨 (처음부터 다시 녹이고 깨야 하지는 않음)
+  //  - 한 판에 늘어나는 총 개수에 상한이 있음
+  const FEED_PENALTY = { stageId: 3, clones: 1, maxExtra: 6 };
+  let penaltyExtra = 0;
+  function applyFeedPenalty(item) {
+    const st = STAGES[currentStageIndex];
+    if (!st || st.id !== FEED_PENALTY.stageId || !item) return false;
+    let made = 0;
+    for (let i = 0; i < FEED_PENALTY.clones && penaltyExtra < FEED_PENALTY.maxExtra; i++) {
+      const ang = Math.random() * Math.PI * 2, dist = item.size * 0.55 + 18;
+      const clone = Object.assign({}, item, {
+        id: 'pen-' + Date.now() + '-' + (penaltyExtra + 1),
+        x: item.x + Math.cos(ang) * dist, y: item.y + Math.sin(ang) * dist,
+        isRemoved: false, detached: true, extracted: true, scale: 1, castTension: 0
+      });
+      delete clone._shape;
+      currentWaxes.push(clone);
+      totalItemsCount++;
+      penaltyExtra++;
+      made++;
+      peelBurst(clone.x, clone.y, 'rgba(255, 120, 120, 0.9)', 10, 4);
+    }
+    if (made) updateCleanProgress();
+    return made > 0;
+  }
+
   function rejectFeeding(item) {
     if (!item) return;
 
@@ -1702,7 +1730,12 @@
     item.y = cy + (Math.random() - 0.5) * 60;
 
     showFloatingFeedback('🚫 "우웅! 지금 입 닫았단 말야!" (퉤!)', mouse.x, mouse.y - 45, '#ffaa00');
-    showDialog('식신 몬스터가 입을 다물었을 때 넣자 귀지를 귓속으로 퉤 뱉어버렸습니다! 😮', 3000);
+    if (applyFeedPenalty(item)) {
+      showFloatingFeedback('💢 벌칙! 귀지가 2배로 늘어났다!', mouse.x, mouse.y - 110, '#ff3d71');
+      showDialog('입 다문 식신 몬스터에게 억지로 먹이려다 귀지가 2배로 늘어났어요! 😱 입이 열릴 때(FEED ME!)만 먹이세요', 4200);
+    } else {
+      showDialog('식신 몬스터가 입을 다물었을 때 넣자 귀지를 귓속으로 퉤 뱉어버렸습니다! 😮', 3000);
+    }
   }
 
   // 거인의 입맛: 종류/크기에 따라 반응이 다름
