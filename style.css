@@ -1933,3 +1933,6 @@ body.pouch-mode #dialog-bubble { pointer-events: none; }
   padding: 7px 9px;
   cursor: pointer;
 }
+
+/* 클리어 기록 표시 */
+.badge-tag.clear { color: #00e676; background: rgba(0, 230, 118, 0.12); }

@@ -90,6 +90,9 @@
   // 모달 엘리먼트
   const modalStart = document.getElementById('modal-start');
   const btnGameStart = document.getElementById('btn-game-start');
+  const btnContinue = document.getElementById('btn-continue');
+  const continueInfoEl = document.getElementById('continue-info');
+  const btnResetSave = document.getElementById('btn-reset-save');
   const btnRandomStart = document.getElementById('btn-random-start');
   const modalClear = document.getElementById('modal-clear');
   const btnNextStage = document.getElementById('btn-next-stage');
@@ -1050,6 +1053,15 @@
   });
 
   // --- 스테이지 선택 모달 렌더링 ---
+  // 스테이지 목록에 붙이는 클리어 표시 (아직 안 깼으면 빈 문자열)
+  function clearBadge(key) {
+    const c = getSave().clears[key];
+    if (!c || !(c.n > 0)) return '';
+    const st = Math.max(0, Math.min(5, c.stars | 0));
+    const times = key === 'r' ? ` ${c.n}회` : '';
+    return `<span class="badge-tag clear">✅${times} ${'⭐'.repeat(st)} ${c.score | 0}점</span>`;
+  }
+
   function buildStageSelectList() {
     stageCaseListEl.innerHTML = '';
     const rnd = document.createElement('div');
@@ -1059,7 +1071,7 @@
           <span class="case-title">🎲 랜덤 진료</span>
           <span class="case-desc">기존 귀지 종류를 무작위로 조합한 새 환자! 누를 때마다 다른 조합이 나옵니다.</span>
         </div>
-        <div class="case-badges"><span class="badge-tag">매번 다름</span></div>`;
+        <div class="case-badges"><span class="badge-tag">매번 다름</span>${clearBadge('r')}</div>`;
     rnd.addEventListener('click', () => { modalStageSelect.classList.add('hidden'); startRandomStage(); });
     stageCaseListEl.appendChild(rnd);
     STAGES.slice(0, CAMPAIGN_COUNT).forEach((st, idx) => {
@@ -1071,6 +1083,7 @@
           <span class="case-desc">${st.description}</span>
         </div>
         <div class="case-badges">
+          ${clearBadge(String(idx))}
           <span class="badge-tag">무브: ${st.maxMoves}회</span>
           <span class="badge-tag">💧 ${st.dropsAmmo}방울</span>
         </div>
@@ -1083,14 +1096,85 @@
     });
   }
 
+  // ============================================================
+  // 이어하기·클리어 기록: 브라우저(localStorage)에 마지막 스테이지와 스테이지별 기록만 저장
+  //  - 판 중간 상태(귀지 위치·남은 횟수 등)는 저장하지 않고, 이어하면 그 스테이지를 처음부터 시작
+  //  - 저장소를 못 쓰는 환경(시크릿 모드 등)에서도 게임은 정상 동작
+  // ============================================================
+  const SAVE_KEY = 'earwaxSave_v1';
+  let saveData = null;
+  function getSave() {
+    if (saveData) return saveData;
+    let dd = null;
+    try { dd = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { dd = null; }
+    if (!dd || typeof dd !== 'object') dd = {};
+    if (!dd.clears || typeof dd.clears !== 'object') dd.clears = {};
+    saveData = dd;
+    return dd;
+  }
+  function writeSave() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(getSave())); } catch (e) { /* 저장 실패는 무시 */ }
+  }
+  function clearSave() {
+    saveData = { clears: {} };
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* 무시 */ }
+  }
+  // 마지막으로 하던 곳: { i: 고정 스테이지 번호 } 또는 { r: true } (랜덤 진료)
+  function getResume() {
+    const l = getSave().last;
+    if (!l || typeof l !== 'object') return null;
+    if (l.r === true) return { r: true };
+    if (Number.isInteger(l.i) && l.i >= 0 && l.i < CAMPAIGN_COUNT) return { i: l.i };
+    return null;
+  }
+  function rememberLast(index) {
+    getSave().last = index >= CAMPAIGN_COUNT ? { r: true } : { i: index };
+    writeSave();
+  }
+  function clearKey(index) { return index >= CAMPAIGN_COUNT ? 'r' : String(index); }
+  // 클리어 기록. 이전 최고 점수를 돌려줌 (신기록 표시용)
+  function recordClear(index, stars, total) {
+    const sd = getSave(), key = clearKey(index);
+    const prev = sd.clears[key] || { n: 0, stars: 0, score: 0 };
+    sd.clears[key] = { n: prev.n + 1, stars: Math.max(prev.stars, stars), score: Math.max(prev.score, total) };
+    // 클리어하면 다음에 이어할 곳은 다음 스테이지 (랜덤 진료는 계속 랜덤)
+    sd.last = index >= CAMPAIGN_COUNT ? { r: true } : { i: (index + 1) % CAMPAIGN_COUNT };
+    writeSave();
+    return prev;
+  }
+
   function startRandomStage() {
     generateRandomStage();
     initStage(RANDOM_INDEX);
   }
 
+  // 시작 화면: 저장된 기록이 있으면 '이어서 하기'를 맨 위에 보여줌
+  function refreshContinueUI() {
+    if (!btnContinue) return;
+    const r = getResume();
+    const done = Object.keys(getSave().clears).filter(k => k !== 'r' && getSave().clears[k] && getSave().clears[k].n > 0).length;
+    if (!r) {
+      btnContinue.style.display = 'none';
+      if (continueInfoEl) continueInfoEl.style.display = 'none';
+      btnGameStart.className = 'btn-primary pulse';
+      btnGameStart.textContent = '클리닉 입장 및 진료 시작 🎧';
+      return;
+    }
+    const label = r.r ? '🎲 랜덤 진료 (새 환자)' : STAGE_DEFS[r.i].patient;
+    btnContinue.textContent = '▶ 이어서 하기 · ' + label;
+    btnContinue.style.display = '';
+    if (continueInfoEl) {
+      continueInfoEl.textContent = `고정 스테이지 ${done}/${CAMPAIGN_COUNT} 클리어 · 이어하면 해당 스테이지를 처음부터 시작해요`;
+      continueInfoEl.style.display = '';
+    }
+    btnGameStart.className = 'btn-secondary';
+    btnGameStart.textContent = '처음부터 시작 🎧';
+  }
+
   // --- 스테이지 초기화 ---
   function initStage(index) {
     currentStageIndex = index;
+    rememberLast(index);
     stageSeed = Math.floor(Math.random() * 1e9);
     wallVariant = makeWallVariant(); // A3: 매번 다른 벽
     STAGES[index] = variantStage(STAGE_DEFS[index]); // A1: 매번 다른 배치·크기·색
@@ -1734,6 +1818,7 @@
   }
 
   function triggerStageClear() {
+    if (modalClear.classList.contains('active')) return; // 같은 판을 두 번 기록하지 않음
     window.asmrAudio.playStageClear();
     modalClear.classList.remove('hidden');
     modalClear.classList.add('active');
@@ -1750,7 +1835,9 @@
 
     statRemainingMovesEl.textContent = `${remainingMoves}회 남김 (⭐ ${moveStars}스타)`;
     if (statSatisfactionEl) statSatisfactionEl.textContent = '⭐'.repeat(stars) + '☆'.repeat(5 - stars);
-    if (statScoreEl) statScoreEl.textContent = `${total}점 (미션 ${missionBonusCount}개 ✔)`;
+    const prevBest = recordClear(currentStageIndex, stars, total);
+    const newBest = prevBest.n > 0 && total > prevBest.score;
+    if (statScoreEl) statScoreEl.textContent = `${total}점 (미션 ${missionBonusCount}개 ✔)` + (newBest ? ' 🏆 최고 기록!' : '');
 
     createCelebrationParticles();
   }
@@ -6524,6 +6611,33 @@
       initStage(0);
     });
 
+    if (btnContinue) btnContinue.addEventListener('click', () => {
+      window.asmrAudio.init();
+      window.asmrAudio.ensureContext();
+      modalStart.classList.add('hidden');
+      const r = getResume();
+      if (!r) { initStage(0); return; }
+      if (r.r) startRandomStage(); else initStage(r.i);
+    });
+
+    // 기록 지우기: 실수로 누르지 않게 두 번 눌러야 지워짐 (첫 번째 누름 뒤 3.5초 안에 한 번 더)
+    if (btnResetSave) {
+      let armed = false, armTimer = null;
+      const disarm = () => { armed = false; clearTimeout(armTimer); btnResetSave.textContent = '기록 지우기'; };
+      btnResetSave.addEventListener('click', () => {
+        if (armed) {
+          disarm();
+          clearSave();
+          buildStageSelectList();
+          refreshContinueUI();
+        } else {
+          armed = true;
+          btnResetSave.textContent = '정말 지울까요? 한 번 더 누르세요';
+          armTimer = setTimeout(disarm, 3500);
+        }
+      });
+    }
+
     if (btnRandomStart) btnRandomStart.addEventListener('click', () => {
       window.asmrAudio.init();
       window.asmrAudio.ensureContext();
@@ -7350,6 +7464,7 @@
   }
 
   function start() {
+    refreshContinueUI();
     setupAimControl();
     loadImages();
     resizeCanvas();
