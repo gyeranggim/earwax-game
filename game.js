@@ -762,7 +762,11 @@
 
   const CENTER_TYPES = ['eardrum_flake', 'ear_cast'];
   // 같은 종류라도 사진이 여러 장이면 귀지마다 무작위로 골라 씀 (파일이 없으면 기본 그림으로 대체됨)
-  const SPRITE_VARIANTS = { flake: ['wax_dry', 'wax_scroll_a', 'wax_scroll_b'], sticky: ['wax_sticky', 'wax_cotton'] };
+  const SPRITE_VARIANTS = {
+    flake: ['wax_dry', 'wax_scroll_a', 'wax_scroll_b', 'wax_heart', 'wax_roll'],
+    sticky: ['wax_sticky', 'wax_cotton'],
+    crumb: ['wax_dry', 'wax_crumbs']
+  };
   function pickSprite(w) {
     const v = SPRITE_VARIANTS[w.type];
     return w.spriteKey || (v ? v[Math.floor(Math.random() * v.length)] : undefined);
@@ -2368,6 +2372,11 @@
     wax_scroll_b: 'assets/processed/wax_scroll_b.png',
     wax_cotton: 'assets/processed/wax_cotton.png',
     wax_hair: 'assets/processed/wax_hair.png',
+    wax_heart: 'assets/processed/wax_heart.png',
+    wax_roll: 'assets/processed/wax_roll.png',
+    wax_crumbs: 'assets/processed/wax_crumbs.png',
+    wax_chunk: 'assets/processed/wax_chunk.png',
+    wax_jelly: 'assets/processed/wax_jelly.png',
     canal_a: 'assets/processed/canal_wall_a.jpg',
     canal_b: 'assets/processed/canal_wall_b.jpg',
     ear: 'assets/processed/ear_outer.jpg',
@@ -5548,6 +5557,9 @@
       // [귀지 결석] 단단한 돌 같은 귀지: 연화제 → 소리굽쇠 진동으로 균열 → 뽑기
       // 젤리 물귀지 / 터진 방울: 반투명 번들번들한 덩어리
       else if (w.type === 'jelly' || w.type === 'jelly_drop') {
+        if (IMG.wax_jelly) {
+          drawWaxSprite(w, r * 0.95, { sprite: 'wax_jelly', spriteScale: 1.3 });
+        } else {
         const wob = 1 + Math.sin(Date.now() / 260 + w.x * 0.05) * 0.03;
         const g = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.05, 0, 0, r * 1.1);
         g.addColorStop(0, 'rgba(215, 255, 245, 0.92)');
@@ -5563,6 +5575,7 @@
         ctx.ellipse(-r * 0.28, -r * 0.3, r * 0.26, r * 0.12, -0.5, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
         ctx.fill();
+        }
         if (w.type === 'jelly' && w.detached) outlineWaxBlob(w, r, '#00e676', 2, 1, 0.84);
       }
       // 이물 품은 귀지 마개: 갈라질수록 균열이 커지고, 열리면 속이 보임
@@ -5646,7 +5659,7 @@
       else if (w.type === 'stone') {
         const vb = w.vibe || 0;
         if (w.vibing) ctx.translate((Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 2.6);
-        paintWaxBody(w, r * 0.9, { base: '#4a3220', wet: 0.08, dry: 1, sx: 0.95, sy: 0.9, grain: 1.7, sprite: 'wax_big', spriteScale: 1.2 });
+        paintWaxBody(w, r * 0.9, { base: '#4a3220', wet: 0.08, dry: 1, sx: 0.95, sy: 0.9, grain: 1.7, sprite: 'wax_chunk', spriteScale: 1.25 });
         outlineWaxBlob(w, r * 0.9, 'rgba(18, 9, 3, 0.9)', 2, 1, 0.9);
         // 균열: 진동으로 쌓인 만큼 길어짐
         ctx.lineCap = 'round';
@@ -5894,7 +5907,7 @@
             look = { base: shade(w.color, 0.08), wet: 0.12, dry: 0.7, sx: 1, sy: 0.7, grain: 1.2, sprite: w.spriteKey || 'wax_dry', spriteScale: 1.15 };
             break;
           case 'crumb':
-            look = { base: w.color, wet: 0.05, dry: 0.95, sx: 1, sy: 0.85, grain: 1.7, sprite: 'wax_dry', spriteScale: 1.05 };
+            look = { base: w.color, wet: 0.05, dry: 0.95, sx: 1, sy: 0.85, grain: 1.7, sprite: w.spriteKey || 'wax_dry', spriteScale: 1.05 };
             break;
           case 'sticky':
             look = { base: w.color, wet: 0.95, dry: 0, sx: 1, sy: 0.8, grain: 0.8, sprite: w.spriteKey || 'wax_sticky', spriteScale: 1.25 };
@@ -7099,6 +7112,8 @@
         // 양파껍질의 들린 모서리를 집음 → 박리(당기기) 시작
       } else if (activeTool === 'tweezers') {
         let found = null;
+        // 겹쳐 있어도, 바로 집을 수 있는 귀지가 손끝에 있으면 그것을 먼저 집음 (아직 못 떼는 귀지가 가로막지 않게)
+        const grabNear = currentWaxes.some(o => !o.isRemoved && (o.detached || o.type === 'eardrum_flake') && Math.hypot(mouse.x - o.x, mouse.y - o.y) < o.size * 0.9);
         for (let i = currentWaxes.length - 1; i >= 0; i--) {
           const w = currentWaxes[i];
           if (w.isRemoved) continue;
@@ -7106,7 +7121,7 @@
           const dist = Math.hypot(mouse.x - w.x, mouse.y - w.y);
           if (dist < w.size * 0.9) {
             // 귓털 엉킴 귀지는 털을 먼저 잘라야 함!
-            if (w.type === 'hairy_tangle' && !w.hairCut) {
+            if (w.type === 'hairy_tangle' && !w.hairCut && !grabNear) {
               pain = Math.min(100, pain + 15);
               updatePainUI();
               window.asmrAudio.playOuch();
@@ -7122,7 +7137,7 @@
               break;
             }
 
-            if (w.type === 'scab' && !w.loose) {
+            if (w.type === 'scab' && !w.loose && !grabNear) {
               pain = Math.min(100, pain + 14);
               updatePainUI();
               window.asmrAudio.playOuch();
