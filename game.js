@@ -1174,6 +1174,11 @@
   // --- 스테이지 초기화 ---
   function initStage(index) {
     currentStageIndex = index;
+    // 입문 판정: 입문을 끝낸 적이 없고, (이미 입문을 시작했거나 / 예전 기록이 전혀 없는 새 사람)일 때.
+    // 이 기능이 생기기 전부터 하던 사람(기록은 있는데 입문 표시가 없음)은 입문 없이 전부 열림
+    const tutSd = getSave();
+    tutorialActive = !tutSd.tutDone && (!!tutSd.tutSeen || !tutSd.last);
+    if (tutorialActive) tutSd.tutSeen = true;
     rememberLast(index);
     stageSeed = Math.floor(Math.random() * 1e9);
     wallVariant = makeWallVariant(); // A3: 매번 다른 벽
@@ -1203,6 +1208,14 @@
     currentMissions.push({ id: 'm_canal', tool: 'canal_knife', name: '구름칼로 귓구멍 털 돌려 깎기', current: 0, target: 100, unit: '%', done: false });
     // 모든 스테이지 공통: 핀셋으로 귓바퀴에 삐져나온 굵은 털 뽑기
     currentMissions.push({ id: 'm_hair', tool: 'tweezers', name: '핀셋으로 삐져나온 굵은 털 뽑기', current: 0, target: HAIR_TUNING.missionTarget, unit: '가닥', done: false });
+    if (tutorialActive) {
+      // 입문: 열려 있는 도구 2개의 미션만 (1번 스테이지 처방전에서 가져옴)
+      currentMissions = STAGE_MISSIONS[0].filter(m => TUTORIAL_TOOLS.includes(m.tool)).map(m => ({ ...m, current: 0, done: false }));
+    }
+    const guideTextEl = document.getElementById('relax-guide-text');
+    if (guideTextEl) guideTextEl.textContent = tutorialActive
+      ? '🔰 처음이라 도구 2개만 열었어요! 구름칼과 버블폼 미션을 해보세요 (다음 판부터 전부 열려요)'
+      : '처방전의 도구 미션을 모두 달성하여 귓바퀴를 완벽하게 이완시켜 주세요!';
     renderMissionsUI();
 
     if (spaMissionsContainerEl) spaMissionsContainerEl.classList.remove('hidden');
@@ -1266,7 +1279,7 @@
 
     totalItemsCount = currentWaxes.length + currentBlackheads.length;
     updateCleanProgress();
-    showDialog(stage.description, 4500);
+    showDialog(tutorialActive ? '🔰 처음이라 도구 2개만 열었어요! 구름칼과 버블폼으로 처방전 미션 2개를 해보세요 (다음 판부터 전부 열려요)' : stage.description, tutorialActive ? 7000 : 4500);
   }
 
   function setTool(toolName) {
@@ -1336,6 +1349,12 @@
     gamePhase = 'transition';
     transitionProgress = 0;
     skinPress.depth = 0;
+    if (tutorialActive) {
+      tutorialActive = false;
+      getSave().tutDone = true;
+      writeSave();
+      setTimeout(() => showFloatingFeedback('🎓 첫 마사지 완료! 다음 판부터 도구가 전부 열려요', canvas.getBoundingClientRect().width / 2, 240, '#ffe600'), 900);
+    }
     score += 500;
     updateScoreUI();
     relaxGuideBanner.classList.add('hidden');
@@ -4197,7 +4216,11 @@
     tuning_fork: { id: 'm_fork', tool: 'tuning_fork', name: '소리굽쇠 432Hz 공명 진동 (꾹 누르기)', target: 18, unit: '회' }
   };
   let tingleTool = 'feather';
+  // 첫 판 입문: 처음 하는 사람은 도구 2개로만 시작 (이후엔 전부 열림). 열 도구는 여기서 바꿈
+  const TUTORIAL_TOOLS = ['cloud_knife', 'foam_brush'];
+  let tutorialActive = false;
   function pouchTools() {
+    if (tutorialActive) return POUCH_TOOLS.filter(t => TUTORIAL_TOOLS.includes(t.tool));
     return POUCH_TOOLS.filter(t => !TINGLE_TOOLS.includes(t.tool) || t.tool === tingleTool);
   }
   const HELD_ANGLE = -0.5;     // 들고 있을 때 기울기 (손잡이가 오른쪽 아래로)
