@@ -310,8 +310,24 @@
   }
 
   // 터치로 핀셋을 쓸 때는 손가락이 끝을 가리므로, 핀셋 끝(조준점)을 손가락보다 위에 둠
+  // 핀셋 끝 위치: 사람마다 손가락 크기·쥐는 위치가 달라 게임 안에서 조절하고 기기에 저장
+  const AIM_KEY = 'earwaxAimUp';
+  let aimUp = null;
+  function getAimUp() {
+    if (aimUp === null) {
+      aimUp = HAIR_TUNING.touchAimUp;
+      try { const v = parseInt(localStorage.getItem(AIM_KEY), 10); if (isFinite(v)) aimUp = Math.max(0, Math.min(HAIR_TUNING.touchAimMax, v)); } catch (e) { /* 저장소를 못 쓰면 기본값 */ }
+    }
+    return aimUp;
+  }
+  function setAimUp(v) {
+    aimUp = Math.max(0, Math.min(HAIR_TUNING.touchAimMax, Math.round(v)));
+    try { localStorage.setItem(AIM_KEY, String(aimUp)); } catch (e) { /* 저장 실패는 무시 */ }
+    return aimUp;
+  }
+
   function aimPoint() {
-    const up = (mouse.isTouch && gamePhase === 'relax' && activeTool === 'tweezers' && relaxHeld === 'tweezers') ? HAIR_TUNING.touchAimUp : 0;
+    const up = (mouse.isTouch && gamePhase === 'relax' && activeTool === 'tweezers' && relaxHeld === 'tweezers') ? getAimUp() : 0;
     return { x: mouse.x, y: Math.max(0, mouse.y - up) };
   }
   function hairGripRadius() { return HAIR_TUNING.gripRadius * (mouse.isTouch ? HAIR_TUNING.touchGripMul : 1); }
@@ -3290,7 +3306,9 @@
   // ============================================================
   const HAIR_TUNING = {
     gripRadius: 13,     // 털에서 이 거리 안을 집어야 잡힘
-    touchAimUp: 64,     // 터치할 때 핀셋 끝을 손가락보다 이만큼(px) 위에 둠 (손가락이 끝을 가리지 않게). 0 이면 끔
+    touchAimUp: 28,     // 터치할 때 핀셋 끝을 손가락보다 이만큼(px) 위에 둠 (손가락이 끝을 가리지 않게). 기본값이며 게임 안에서 조절 가능, 0 이면 끔
+    touchAimStep: 8,    // 가깝게/멀게 버튼을 한 번 누를 때 바뀌는 양(px)
+    touchAimMax: 80,    // 최대로 띄울 수 있는 거리(px)
     touchGripMul: 1.6,  // 터치는 집는 범위를 이만큼 넓힘
     touchBreakMul: 1.8, // 터치는 끊어지는 속도 기준을 이만큼 넉넉하게 (손가락은 마우스보다 빠르고 흔들림)
     touchLatchMs: 140,  // 터치: 조준 링이 털 위에 이만큼(ms) 머물면 자동으로 집힘
@@ -6294,6 +6312,9 @@
     });
 
     function updatePos(e) {
+      // 터치 직후 브라우저가 덧붙여 보내는 호환용 마우스 이벤트는 무시 (안 그러면 터치 상태가 꺼지고 좌표가 튐)
+      if (e.touches && e.touches.length > 0) mouse.lastTouchAt = performance.now();
+      else if (performance.now() - (mouse.lastTouchAt || 0) < 900) return;
       const rect = canvas.getBoundingClientRect();
       mouse.prevX = mouse.x;
       mouse.prevY = mouse.y;
@@ -6459,6 +6480,7 @@
     }, { passive: false });
     window.addEventListener('touchmove', onPointerMove, { passive: true });
     window.addEventListener('touchend', () => {
+      mouse.lastTouchAt = performance.now();
       onPointerUp();
       mouse.isInside = false; // 손가락을 떼면 도구 커서 숨김
     });
@@ -7239,8 +7261,36 @@
     }
   }
 
+  // 핀셋 끝 위치 조절 버튼: 터치로 핀셋을 들고 있는 1단계에서만 표시
+  let aimCtlEl = null, aimCtlShown = false;
+  function setupAimControl() {
+    const wrap = document.getElementById('viewport-wrapper');
+    if (!wrap || aimCtlEl) return;
+    aimCtlEl = document.createElement('div');
+    aimCtlEl.id = 'aim-ctl';
+    aimCtlEl.innerHTML = '<span class="aim-title">핀셋 끝 위치</span>' +
+      '<button type="button" data-d="-1">▼ 가깝게</button><b id="aim-val"></b><button type="button" data-d="1">▲ 멀게</button>';
+    wrap.appendChild(aimCtlEl);
+    const val = aimCtlEl.querySelector('#aim-val');
+    const refresh = () => { val.textContent = getAimUp(); };
+    refresh();
+    aimCtlEl.querySelectorAll('button').forEach(b => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setAimUp(getAimUp() + (+b.dataset.d) * HAIR_TUNING.touchAimStep);
+        refresh();
+      });
+    });
+  }
+  function updateAimControl() {
+    if (!aimCtlEl) return;
+    const show = gamePhase === 'relax' && relaxHeld === 'tweezers' && mouse.isTouch && !pickAnim;
+    if (show !== aimCtlShown) { aimCtlShown = show; aimCtlEl.classList.toggle('show', show); }
+  }
+
   function gameLoop() {
     const rect = canvas.getBoundingClientRect();
+    updateAimControl();
 
     if (gamePhase === 'relax') {
       drawOuterEar(rect);
@@ -7293,6 +7343,7 @@
   }
 
   function start() {
+    setupAimControl();
     loadImages();
     resizeCanvas();
     setupEvents();

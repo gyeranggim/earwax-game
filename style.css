@@ -1901,3 +1901,35 @@ body.pouch-mode #dialog-bubble { pointer-events: none; }
   .ctool-btn { width: 60px; padding: 6px 2px 5px; }
   .ctool-btn .ctool-icon { font-size: 22px; }
 }
+
+/* 터치로 핀셋 쓸 때: 핀셋 끝 위치(손가락과의 거리) 조절 */
+#aim-ctl {
+  position: absolute;
+  left: 8px;
+  bottom: 82px;
+  z-index: 45;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(20, 26, 34, 0.82);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: var(--text-main);
+  font-size: 12px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+#aim-ctl.show { display: flex; }
+#aim-ctl .aim-title { opacity: 0.75; font-size: 11px; }
+#aim-ctl b { min-width: 24px; text-align: center; color: var(--accent-cyan); font-family: 'JetBrains Mono', monospace; }
+#aim-ctl button {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 9px;
+  color: var(--text-main);
+  font-size: 12px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
