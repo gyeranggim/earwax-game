@@ -654,6 +654,43 @@
     margin: 0.14,        // 화면 가장자리에서 이만큼은 비워 둠
     tries: 40            // 겹치지 않는 자리를 찾는 시도 횟수
   };
+  // ============================================================
+  // A3. 귓속 벽 변주: 시작할 때마다 벽 사진, 뒤집기, 확대·위치, 색조가 달라짐
+  // ============================================================
+  const WALL_VARIETY = {
+    keys: ['canal_a', 'canal_b'],   // 쓸 벽 사진
+    zoomMin: 1.0, zoomMax: 1.5,     // 확대 배율 (1이면 화면을 딱 채우는 크기)
+    rotMax: 0.5,                    // 사진을 기울이는 최대 각도 (라디안, ±0.5 = 약 ±29도)
+    shadeMax: 0.16,                 // 전체 밝기 변화 폭 (어둡게 +, 밝게 -)
+    flipX: 0.5, flipY: 0.35,        // 좌우·상하로 뒤집힐 확률
+    tints: [                        // 벽에 얹는 색조 (null = 원본 색)
+      null,
+      'rgba(255, 140, 70, 0.17)',   // 따뜻한 주황
+      'rgba(255, 90, 140, 0.16)',   // 분홍
+      'rgba(210, 40, 40, 0.15)',    // 붉은 기
+      'rgba(255, 235, 215, 0.14)',  // 창백한
+      'rgba(90, 110, 210, 0.16)'    // 서늘한
+    ]
+  };
+  let wallVariant = null;
+  function makeWallVariant() {
+    const W = WALL_VARIETY;
+    const tint = W.tints[Math.floor(Math.random() * W.tints.length)];
+    const v = {
+      key: W.keys[Math.floor(Math.random() * W.keys.length)],
+      zoom: W.zoomMin + Math.random() * (W.zoomMax - W.zoomMin),
+      rot: (Math.random() * 2 - 1) * W.rotMax,
+      shade: (Math.random() * 2 - 1) * W.shadeMax,
+      fx: Math.random() < W.flipX,
+      fy: Math.random() < W.flipY,
+      sx: Math.random() * 2 - 1,   // 확대로 생긴 여유 안에서 옮기는 정도 (-1~1)
+      sy: Math.random() * 2 - 1,
+      tint
+    };
+    v.sig = [v.key, v.zoom.toFixed(2), v.rot.toFixed(2), v.shade.toFixed(2), v.fx, v.fy, v.sx.toFixed(2), v.sy.toFixed(2), tint].join('|');
+    return v;
+  }
+
   const CENTER_TYPES = ['eardrum_flake', 'ear_cast'];
   let stageSeed = 0;     // 이번 시작의 무작위 값 (귀 털·클로즈업 모양·귀지 질감이 바뀜)
 
@@ -849,6 +886,7 @@
   function initStage(index) {
     currentStageIndex = index;
     stageSeed = Math.floor(Math.random() * 1e9);
+    wallVariant = makeWallVariant(); // A3: 매번 다른 벽
     STAGES[index] = variantStage(STAGE_DEFS[index]); // A1: 매번 다른 배치·크기·색
     const stage = STAGES[index];
 
@@ -2097,7 +2135,7 @@
   // ============================================================
   let canalBg = null;
 
-  function buildCanalBg(rect, wallKey) {
+  function buildCanalBg(rect, wallKey, variant) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = rect.width;
     const H = rect.height;
@@ -2114,10 +2152,25 @@
     // 사진 외이도 벽: 화면에 꽉 차게 깔고 → 안쪽으로 갈수록 어두운 터널 + 렌즈 비네팅
     if (wallKey && wallKey !== 'proc' && IMG[wallKey]) {
       const img = IMG[wallKey];
-      const k = Math.max(W / img.width, H / img.height) * 1.05;
+      const v = variant || { zoom: 1, rot: 0, shade: 0, fx: false, fy: false, sx: 0, sy: 0, tint: null };
+      // 기울인 사진이 화면을 빈틈없이 덮도록 필요한 만큼 더 확대
+      const ar = Math.abs(v.rot), cr = Math.cos(ar), sr = Math.sin(ar);
+      const needW = W * cr + H * sr, needH = W * sr + H * cr;
+      let k = Math.max(W / img.width, H / img.height) * 1.05 * v.zoom;
+      k *= Math.max(1, needW / (img.width * k), needH / (img.height * k));
       const dw = img.width * k;
       const dh = img.height * k;
-      c.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      // 덮고 남은 여유 안에서만 옮겨 빈 곳이 보이지 않게
+      const mx = Math.max(0, (dw - needW) / 2), my = Math.max(0, (dh - needH) / 2);
+      c.save();
+      c.translate(W / 2 + v.sx * mx, H / 2 + v.sy * my);
+      c.rotate(v.rot);
+      c.scale(v.fx ? -1 : 1, v.fy ? -1 : 1);
+      c.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      c.restore();
+      if (v.tint) { c.fillStyle = v.tint; c.fillRect(0, 0, W, H); }
+      if (v.shade > 0.01) { c.fillStyle = 'rgba(0, 0, 0, ' + v.shade + ')'; c.fillRect(0, 0, W, H); }
+      else if (v.shade < -0.01) { c.fillStyle = 'rgba(255, 238, 228, ' + (-v.shade * 0.7) + ')'; c.fillRect(0, 0, W, H); }
 
       const tg = c.createRadialGradient(cx, cy, 8, cx, cy, maxR * 0.8);
       tg.addColorStop(0.0, 'rgba(10, 2, 4, 0.97)');
@@ -2264,9 +2317,12 @@
     const cx = rect.width / 2;
     const cy = rect.height / 2;
 
-    const wallKey = (IMG.canal_a && IMG.canal_b) ? ((currentStageIndex % 2) ? 'canal_b' : 'canal_a') : 'proc';
-    if (!canalBg || canalBg.w !== rect.width || canalBg.h !== rect.height || canalBg.key !== wallKey) {
-      canalBg = buildCanalBg(rect, wallKey);
+    if (!wallVariant) wallVariant = makeWallVariant();
+    const wallKey = IMG[wallVariant.key] ? wallVariant.key : 'proc';
+    const wallSig = wallKey + '#' + wallVariant.sig;
+    if (!canalBg || canalBg.w !== rect.width || canalBg.h !== rect.height || canalBg.sig !== wallSig) {
+      canalBg = buildCanalBg(rect, wallKey, wallVariant);
+      canalBg.sig = wallSig;
     }
     ctx.drawImage(canalBg.canvas, 0, 0, rect.width, rect.height);
 
