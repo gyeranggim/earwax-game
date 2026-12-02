@@ -6320,7 +6320,8 @@
       mouse.prevY = mouse.y;
       if (e.touches && e.touches.length > 0) {
         mouse.x = e.touches[0].clientX - rect.left;
-        mouse.y = e.touches[0].clientY - rect.top;
+        // 클로즈업: 손가락이 가장자리를 가리므로 도구 끝을 손가락보다 위에 둠 (마사지 단계 핀셋과 같은 설정)
+        mouse.y = Math.max(0, e.touches[0].clientY - rect.top - (gamePhase === 'closeup' ? getAimUp() : 0));
         mouse.isTouch = true;
       } else {
         mouse.x = e.clientX - rect.left;
@@ -6615,6 +6616,7 @@
     meterLabelEl.textContent = 'TENSION / 긴장도';
     setPouchMode(false);
     if (toolsRelaxEl) toolsRelaxEl.classList.add('hidden');
+    resizeCanvas(); // 도구 줄이 사라져 캔버스가 커졌으니 그림 크기도 다시 맞춤
     setTool('cloud_knife');
     showCloseupTools(true);
     setTimeout(() => showDialog('귓구멍 벽에 귀지 막이 빙 둘러 붙어 있어요! 오른쪽에서 도구를 고르세요 — 🥄 귀이개로 가장자리를 긁어 들어올리고, 🤏 핀셋으로 잡아당기면 통째로 쑥 빠져요', 5200), 500);
@@ -7112,7 +7114,7 @@
     if (closeup.tool !== 'tweezers') return; // 핀셋을 골랐을 때만 집음
     const rect = canvas.getBoundingClientRect();
     const G = closeupGeom(rect);
-    const i = cuReadyNear(G, mouse.x, mouse.y, 1);
+    const i = cuReadyNear(G, mouse.x, mouse.y, mouse.isTouch ? 1.6 : 1); // 손가락은 마우스보다 덜 정확하니 터치는 넉넉하게
     if (i < 0 && !closeup.gone.every(Boolean)) {
       if (!cuWholeReady()) showDialog('아직 덜 말렸어요! 🥄 귀이개로 테두리를 더 긁어 들어올린 뒤 집어 보세요');
       else showDialog('말려 올라온 가장자리를 집어야 해요 🤏 반짝이는 두툼한 부분을 노려보세요');
@@ -7284,7 +7286,7 @@
   }
   function updateAimControl() {
     if (!aimCtlEl) return;
-    const show = gamePhase === 'relax' && relaxHeld === 'tweezers' && mouse.isTouch && !pickAnim;
+    const show = mouse.isTouch && ((gamePhase === 'relax' && relaxHeld === 'tweezers' && !pickAnim) || (gamePhase === 'closeup' && closeup && !closeup.outT0));
     if (show !== aimCtlShown) { aimCtlShown = show; aimCtlEl.classList.toggle('show', show); }
   }
 
@@ -7346,6 +7348,14 @@
     setupAimControl();
     loadImages();
     resizeCanvas();
+    // 레이아웃이 바뀌어 캔버스 표시 크기와 그림 크기가 어긋나면(그림이 늘어나 터치와 어긋남) 자동으로 다시 맞춤
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => {
+        const r = canvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (Math.abs(canvas.width - r.width * dpr) > 2 || Math.abs(canvas.height - r.height * dpr) > 2) { resizeCanvas(); drawPetriDish(); }
+      }).observe(canvas);
+    }
     setupEvents();
     drawPetriDish();
     gameLoop();
