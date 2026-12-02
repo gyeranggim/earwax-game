@@ -164,7 +164,35 @@
       slipKeep: 0.6,        // 미끄러진 뒤 남는 진행도 비율
       releaseFreezeMs: 180, // '뽁' 순간 화면 멈춤
       releaseShakePx: 5,    // '뽁' 순간 흔들림 폭
-      releaseShakeMs: 380
+      releaseShakeMs: 380,
+      pop: 'cast',          // 빠질 때 소리: 'cast' = 묵직한 뽁, 'snap' = 가벼운 툭
+      vol: 0.45,            // 당기는 동안 장력 소리 크기
+      dust: 'rgba(90, 50, 20, 0.9)'
+    },
+    // 아래 종류들은 핀셋으로 떼어낼 때 같은 방식(집기 → 게이지 보며 천천히 당기기 → 쑥)을 쓰되, 느낌이 다름
+    // 얇고 마른 조각: 가볍고 빨리 떨어지지만 휙 당기면 바로 미끄러짐
+    flake: {
+      gripRadius: 0.6, slackPx: 40, maxStretchPx: 40, minTension: 0.25, maxTension: 0.85, slipTension: 1.15,
+      slipSpeed: 12, pullRate: 0.9, give: 0.35, creakMs: 260, slipPain: 6, slipKeep: 0.5,
+      releaseFreezeMs: 50, releaseShakePx: 1.5, releaseShakeMs: 140, pop: 'snap', vol: 0.3, dust: 'rgba(235, 205, 140, 0.9)'
+    },
+    // 끈적한 귀지: 길게 늘어나며 천천히 떨어짐 (오래 버티는 느낌)
+    sticky: {
+      gripRadius: 0.6, slackPx: 90, maxStretchPx: 70, minTension: 0.3, maxTension: 0.9, slipTension: 1.25,
+      slipSpeed: 14, pullRate: 0.4, give: 0.5, creakMs: 320, slipPain: 8, slipKeep: 0.7,
+      releaseFreezeMs: 90, releaseShakePx: 2.5, releaseShakeMs: 220, pop: 'snap', vol: 0.4, dust: 'rgba(120, 60, 20, 0.9)'
+    },
+    // 고막에 붙은 얇은 귀지: 아주 예민함. 조금만 세게 당겨도 미끄러지고 아픔
+    eardrum_flake: {
+      gripRadius: 0.7, slackPx: 28, maxStretchPx: 30, minTension: 0.3, maxTension: 0.7, slipTension: 0.95,
+      slipSpeed: 7, pullRate: 0.5, give: 0.25, creakMs: 400, slipPain: 20, slipKeep: 0.4,
+      releaseFreezeMs: 70, releaseShakePx: 1, releaseShakeMs: 160, pop: 'snap', vol: 0.25, dust: 'rgba(235, 215, 190, 0.9)'
+    },
+    // 털을 자른 뒤 남은 엉킨 덩어리: 중간 정도
+    hairy_tangle: {
+      gripRadius: 0.6, slackPx: 55, maxStretchPx: 50, minTension: 0.25, maxTension: 0.9, slipTension: 1.2,
+      slipSpeed: 15, pullRate: 0.6, give: 0.3, creakMs: 300, slipPain: 10, slipKeep: 0.6,
+      releaseFreezeMs: 70, releaseShakePx: 2, releaseShakeMs: 180, pop: 'snap', vol: 0.35, dust: 'rgba(140, 95, 40, 0.9)'
     }
   };
   let grippedCast = null;      // 핀셋으로 뽑는 중인 대왕귀지
@@ -2870,14 +2898,26 @@
   // 대왕귀지(ear_cast) 통째로 뽑기: 들뜬 주형을 핀셋으로 잡고 장력을 유지하며 천천히 → "뽁!"
   // 수치는 위쪽 PEEL_TUNING.ear_cast 에서 조정
   // ============================================================
+  // 핀셋으로 당겨서 뽑는 방식을 쓰는 귀지 종류와, 지금 잡을 수 있는 상태인지
+  const TUG_TYPES = ['ear_cast', 'flake', 'sticky', 'eardrum_flake', 'hairy_tangle'];
+  function tugTuning(w) { return (w && PEEL_TUNING[w.type]) || PEEL_TUNING.ear_cast; }
+  function tugGrippable(w) {
+    if (w.isRemoved || w.extracted || !TUG_TYPES.includes(w.type)) return false;
+    if (w.type === 'ear_cast') return !!w.loose && !w.detached;      // 들뜬 대왕귀지
+    if (w.type === 'eardrum_flake') return true;                     // 고막 밀착 조각은 바로 집을 수 있음
+    return !!w.detached;                                             // 귀이개·가위로 떼어낸 뒤
+  }
+
   function tryGripCast() {
-    const T = PEEL_TUNING.ear_cast;
     for (let i = currentWaxes.length - 1; i >= 0; i--) {
       const w = currentWaxes[i];
-      if (w.isRemoved || w.type !== 'ear_cast' || !w.loose || w.detached) continue;
+      if (!tugGrippable(w)) continue;
+      const T = tugTuning(w);
       const dist = Math.hypot(mouse.x - w.x, mouse.y - w.y);
       if (dist > w.size * T.gripRadius + 10) continue;
       grippedCast = w;
+      if (w.homeX === undefined) { w.homeX = w.x; w.homeY = w.y; }
+      w.castProgress = w.castProgress || 0;
       w.grip0X = mouse.x;
       w.grip0Y = mouse.y;
       w.gripX = mouse.x;
@@ -2885,7 +2925,7 @@
       w.nextCreakAt = performance.now() + 200;
       castSpeed = 0;
       window.asmrAudio.playPop(0.6);
-      window.asmrAudio.startPeelPull(0.45);
+      window.asmrAudio.startPeelPull(T.vol);
       showFloatingFeedback('꽉 잡았다! 천천히 당겨서 뽑으세요 🤏', mouse.x, mouse.y - 30, '#00e676');
       return true;
     }
@@ -2907,8 +2947,8 @@
 
   // 매 프레임: 장력 = (잡은 곳에서 당긴 거리 - 이미 빠져나온 만큼의 여유) / 허용 늘어남
   function updateCastPull(now) {
-    const T = PEEL_TUNING.ear_cast;
     const w = grippedCast;
+    const T = tugTuning(w);
     if (!w || w.isRemoved || activeTool !== 'tweezers' || !mouse.isDown) {
       endCastGrip(false);
       return;
@@ -2943,7 +2983,7 @@
       w.nextCreakAt = now + T.creakMs * (0.75 + Math.random() * 0.5);
       w.creakUntil = now + 90;
       window.asmrAudio.playCastCreak(0.5 + 0.5 * w.castProgress);
-      if (Math.random() < 0.5) peelBurst(w.homeX + (Math.random() - 0.5) * w.size * 0.8, w.homeY + (Math.random() - 0.5) * w.size * 0.8, 'rgba(90, 50, 20, 0.9)', 2, 2);
+      if (Math.random() < 0.5) peelBurst(w.homeX + (Math.random() - 0.5) * w.size * 0.8, w.homeY + (Math.random() - 0.5) * w.size * 0.8, T.dust, 2, 2);
     }
     if (w.creakUntil && now < w.creakUntil) {
       jx = (Math.random() - 0.5) * 3;
@@ -2957,7 +2997,7 @@
 
   // 너무 세게/빨리 당기면 핀셋이 미끄러짐: 통증 + 다시 쑥 들어감
   function slipCast(w, why) {
-    const T = PEEL_TUNING.ear_cast;
+    const T = tugTuning(w);
     w.castProgress *= T.slipKeep;
     endCastGrip(true);
     window.asmrAudio.playPeelTear();
@@ -2973,33 +3013,45 @@
 
   // 통째로 빠지는 순간: 묵직한 "뽁!" + 정지 + 흔들림 + 먹먹하던 소리가 뻥 뚫림 + 빛
   function releaseCast(w) {
-    const T = PEEL_TUNING.ear_cast;
+    const T = tugTuning(w);
+    const big = w.type === 'ear_cast';
     endCastGrip(true);
-    window.asmrAudio.playCastPop();
-    window.asmrAudio.setMuffle(false, 0.7);
-    castMuffled = false;
-    buzz([70]);
+    if (big) {
+      window.asmrAudio.playCastPop();
+      window.asmrAudio.setMuffle(false, 0.7);
+      castMuffled = false;
+    } else {
+      window.asmrAudio.playPeelSnap();
+    }
+    buzz(big ? [70] : [25]);
     const t = performance.now();
     hitStopUntil = t + T.releaseFreezeMs;
     shakeUntil = t + T.releaseShakeMs;
     shakeAmp = T.releaseShakePx;
-    castFlashAt = t;
-    castFlashX = w.homeX;
-    castFlashY = w.homeY;
-    peelScars.push({ x: w.homeX, y: w.homeY, size: w.size * 1.1, angle: 0, born: t, ry: 1 });
+    if (big) {
+      castFlashAt = t;
+      castFlashX = w.homeX;
+      castFlashY = w.homeY;
+    }
+    peelScars.push({ x: w.homeX, y: w.homeY, size: w.size * (big ? 1.1 : 1.3), angle: 0, born: t, ry: big ? 1 : 0.8 });
 
     w.detached = true;
     w.extracted = true;
     w.castTension = 0;
-    w.scale = 1.3;
+    w.scale = big ? 1.3 : 1.15;
     w.x = mouse.x;
     w.y = mouse.y;
     grippedWax = w;
 
-    peelBurst(w.homeX, w.homeY, 'rgba(70, 35, 12, 0.95)', 18, 7);
-    peelBurst(w.homeX, w.homeY, 'rgba(255, 245, 225, 0.9)', 10, 5);
-    showFloatingFeedback('뽁!! 통째로 뽑았다 🎉', mouse.x, mouse.y - 40, '#00e676');
-    showDialog('뻥 뚫렸어요! 귀가 시원해졌습니다 😌 그대로 몬스터 입이나 화면 밖으로 옮기세요.', 3200);
+    if (big) {
+      peelBurst(w.homeX, w.homeY, 'rgba(70, 35, 12, 0.95)', 18, 7);
+      peelBurst(w.homeX, w.homeY, 'rgba(255, 245, 225, 0.9)', 10, 5);
+      showFloatingFeedback('뽁!! 통째로 뽑았다 🎉', mouse.x, mouse.y - 40, '#00e676');
+      showDialog('뻥 뚫렸어요! 귀가 시원해졌습니다 😌 그대로 몬스터 입이나 화면 밖으로 옮기세요.', 3200);
+    } else {
+      peelBurst(w.homeX, w.homeY, T.dust, 6, 3);
+      showFloatingFeedback('쏙! 떼어냈다 ✨', mouse.x, mouse.y - 32, '#00e676');
+    }
   }
 
   // 막힌 귀: 대왕귀지가 박혀 있는 동안 소리가 먹먹하게
@@ -3013,9 +3065,9 @@
 
   // 당기는 동안: 귀지가 빠져나오며 생기는 틈, 장력 게이지
   function drawCastPull(layer) {
-    const T = PEEL_TUNING.ear_cast;
     const w = grippedCast;
     if (!w) return;
+    const T = tugTuning(w);
     const dx = w.x - w.homeX, dy = w.y - w.homeY;
     const off = Math.hypot(dx, dy);
     // 원래 자리에 드러나는 어두운 틈 (귀지 아래층에 그림)
@@ -4703,7 +4755,7 @@
   function drawWaxes() {
     currentWaxes.forEach((w) => {
       if (w.isRemoved) return;
-      if ((w.type === 'onion_peel' || w.type === 'ear_cast') && w.scale > 1.001) w.scale = 1 + (w.scale - 1) * 0.85;
+      if (w.scale > 1.001) w.scale = 1 + (w.scale - 1) * 0.85;
 
       ctx.save();
       ctx.translate(w.x, w.y);
