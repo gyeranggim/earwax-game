@@ -203,6 +203,12 @@
       gripRadius: 0.55, slackPx: 55, maxStretchPx: 50, minTension: 0.3, maxTension: 0.85, slipTension: 1.2,
       slipSpeed: 15, pullRate: 0.45, give: 0.2, creakMs: 330, slipPain: 10, slipKeep: 0.6,
       releaseFreezeMs: 120, releaseShakePx: 3, releaseShakeMs: 260, pop: 'cast', vol: 0.4, dust: 'rgba(80, 55, 30, 0.9)'
+    },
+    // 딱지 귀지: 불린 뒤에도 무리하게 당기면 아프게 미끄러짐
+    scab: {
+      gripRadius: 0.55, slackPx: 40, maxStretchPx: 45, minTension: 0.3, maxTension: 0.85, slipTension: 1.1,
+      slipSpeed: 13, pullRate: 0.55, give: 0.25, creakMs: 300, slipPain: 14, slipKeep: 0.5,
+      releaseFreezeMs: 90, releaseShakePx: 2, releaseShakeMs: 200, pop: 'peel', vol: 0.4, dust: 'rgba(120, 40, 30, 0.9)'
     }
   };
   let grippedCast = null;      // 핀셋으로 뽑는 중인 대왕귀지
@@ -847,7 +853,9 @@
     eardrum_flake: { name: '고막 밀착 귀지', n: [1, 1], cost: 1, tool: 'tweezers' },
     jelly:         { name: '젤리 물귀지',    n: [1, 2], cost: 2, tool: 'pick' },
     creeping_mold: { name: '번지는 곰팡이',  n: [1, 2], cost: 3, tool: 'swab' },
-    plug:          { name: '이물 품은 마개', n: [1, 1], cost: 4, tool: 'pick' }
+    plug:          { name: '이물 품은 마개', n: [1, 1], cost: 4, tool: 'pick' },
+    scab:          { name: '딱지 귀지',      n: [1, 2], cost: 3, tool: 'drops' },
+    twins:         { name: '쌍둥이 연결 귀지', n: [1, 1], cost: 3, tool: 'scissors' }
   };
   // 보조 귀지: p = 나올 확률
   const RAND_FILLERS = {
@@ -860,13 +868,16 @@
     hairy_tangle: '✂️ 가위로 털을 자르고 🤏', onion_peel: '🥄 가장자리를 들어올려 🤏', fungi_spore: '🥢 면봉으로 닦고 💨',
     cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살',
     layered_sheet: '🥄 겹마다 들어올려 🤏 한 겹씩', stone: '💧 연화제 1방울 → 🔔 소리굽쇠 진동 → 🤏',
-    jelly: '🥄 떠내서 💨 통째로 흡입 (🤏로 집으면 터져요)', creeping_mold: '🥢 번지기 전에 빨리 닦고 💨', plug: '🥄 균열을 내 열면 속에서… 🤏'
+    jelly: '🥄 떠내서 💨 통째로 흡입 (🤏로 집으면 터져요)', creeping_mold: '🥢 번지기 전에 빨리 닦고 💨', plug: '🥄 균열을 내 열면 속에서… 🤏',
+    scab: '💧 연화제로 2방울 불려서 🤏 천천히 떼기', twins: '✂️ 가닥을 먼저 자르고 🤏 하나씩 (안 자르면 짝이 부서져요)'
   };
   // 귀지 결석 견본 (고정 스테이지에 없는 종류)
   const STONE_TEMPLATE = { type: 'stone', x: 0.5, y: 0.5, size: 78, color: '#4a3220', hp: 1, maxHp: 1, softness: 0, crackHp: 0, weight: 1.6, detached: false };
   const JELLY_TEMPLATE = { type: 'jelly', x: 0.5, y: 0.5, size: 50, color: '#8fd3c2', hp: 7, maxHp: 7, weight: 0.5, detached: false };
   const PLUG_TEMPLATE = { type: 'plug', x: 0.5, y: 0.5, size: 74, color: '#5a3b24', hp: 16, maxHp: 16, weight: 1.1, detached: false };
   const PLUG_TRINKET_WEIGHT = 0.4;
+  const SCAB_TEMPLATE = { type: 'scab', x: 0.5, y: 0.5, size: 62, color: '#6e4426', hp: 1, maxHp: 1, softness: 0, crackHp: 0, weight: 0.9, detached: false };
+  const TWIN_TEMPLATE = { type: 'twin', x: 0.5, y: 0.5, size: 46, color: '#b98a52', hp: 0, maxHp: 0, weight: 0.6, detached: true };
   const TRINKETS = [
     { e: '🧶', name: '솜 조각' }, { e: '🔮', name: '구슬' }, { e: '🪙', name: '동전' },
     { e: '📎', name: '클립' }, { e: '🦷', name: '아기 이빨' }, { e: '🧷', name: '옷핀' }
@@ -899,6 +910,8 @@
       if (k === 'stone') return clone(STONE_TEMPLATE);
       if (k === 'jelly') return clone(JELLY_TEMPLATE);
       if (k === 'plug') return clone(PLUG_TEMPLATE);
+      if (k === 'scab') return clone(SCAB_TEMPLATE);
+      if (k === 'twins') return { type: 'twin_pair', x: 0.5, y: 0.5, size: 110, color: '#b98a52', hp: 0, maxHp: 0, weight: 0, detached: true };
       if (k === 'creeping_mold') { const o = tpl('fungi_spore'); o.creep = true; o.size = Math.round(o.size * 0.8); return o; }
       return tpl(k);
     };
@@ -964,12 +977,32 @@
       out.push(it);
     });
 
+    // 3b) 쌍둥이 한 쌍은 배치할 땐 한 덩어리로 보고, 자리를 정한 뒤 둘로 펼침 (가닥으로 이어짐)
+    {
+      const flat = [];
+      out.forEach(it => {
+        if (it.w.type !== 'twin_pair') { flat.push(it); return; }
+        const key = 'tw' + Math.floor(rnd() * 1e6), a = rnd() * Math.PI, d = 0.13;
+        const cl = v => Math.round(Math.max(0.14, Math.min(0.86, v)) * 1000) / 1000;
+        [-1, 1].forEach(sg => {
+          const o = clone(TWIN_TEMPLATE);
+          o.twinKey = key;
+          o.x = cl(it.w.x + Math.cos(a) * d * sg);
+          o.y = cl(it.w.y + Math.sin(a) * d * sg);
+          flat.push(Object.assign({}, it, { w: o, cost: it.cost / 2 }));
+        });
+      });
+      out.length = 0;
+      flat.forEach(it => out.push(it));
+    }
+
     // 4) 환자 정보·이동 횟수·거인 포만 기준
     const waxes = out.filter(it => !it.bh).map(it => it.w);
     const blackheads = out.filter(it => it.bh).map(it => it.w);
     const cost = out.reduce((a, it) => a + it.cost, 0);
     const hasCast = waxes.some(w => w.type === 'ear_cast');
     const stoneCount = waxes.filter(w => w.type === 'stone').length;
+    const scabCount = waxes.filter(w => w.type === 'scab').length;
     const mainNames = chosen.map(k => RAND_KINDS[k].name);
     const shown = mainNames.length > 3 ? mainNames.slice(0, 3).join(' + ') + ' 외' : mainNames.join(' + ');
     randomCount++;
@@ -979,7 +1012,7 @@
       patient: '#R' + String(randomCount).padStart(2, '0') + ' [랜덤] ' + shown,
       depth: (14 + rnd() * 8).toFixed(1) + ' mm',
       maxMoves: Math.max(R.movesMin, Math.round(R.movesBase + R.movesPerCost * cost)),
-      dropsAmmo: Math.max(2, (hasCast ? 2 : 0) + stoneCount + 1), // 대왕귀지 2방울 + 결석 1방울씩 + 여분 1
+      dropsAmmo: Math.max(2, (hasCast ? 2 : 0) + stoneCount + scabCount * 2 + 1), // 대왕귀지 2방울 + 결석 1방울씩 + 여분 1
       targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0) + (w.type === 'plug' ? PLUG_TRINKET_WEIGHT : 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
       description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : ''),
       startTool: RAND_KINDS[chosen[0]].tool,
@@ -1048,6 +1081,9 @@
           creep: !!w.creep,        // 번지는 곰팡이: 시간이 지나면 커지고 닦는 횟수가 늘어남
           level: 0, wipes: 0, creepT: 0, baseSize: w.size * sizeK,
           opened: false,           // 이물 품은 마개: 열렸는지
+          twinKey: w.twinKey,      // 쌍둥이 연결 귀지: 짝과 같은 값
+          linked: !!w.twinKey,     // 가닥으로 아직 이어져 있는지
+          strandLen: 0,
           sebumLength: w.sebumLength || 0, // 낭종 압출 진행도 (빠져 있으면 NaN 이 되어 영영 안 터졌음)
           popped: !!w.popped,
           liftProgress: 0,     // 귀이개로 가장자리를 들어올린 정도 (0~1)
@@ -1728,7 +1764,7 @@
       const clone = Object.assign({}, item, {
         id: 'pen-' + Date.now() + '-' + (penaltyExtra + 1),
         x: item.x + Math.cos(ang) * dist, y: item.y + Math.sin(ang) * dist,
-        isRemoved: false, detached: true, extracted: true, scale: 1, castTension: 0
+        isRemoved: false, detached: true, extracted: true, scale: 1, castTension: 0, linked: false
       });
       delete clone._shape;
       currentWaxes.push(clone);
@@ -2292,6 +2328,7 @@
     wax_dry: 'assets/processed/wax_dry.png',
     wax_sticky: 'assets/processed/wax_sticky.png',
     wax_big: 'assets/processed/wax_big.png',
+    wax_scab: 'assets/processed/wax_scab.png',
     canal_a: 'assets/processed/canal_wall_a.jpg',
     canal_b: 'assets/processed/canal_wall_b.jpg',
     ear: 'assets/processed/ear_outer.jpg',
@@ -3305,11 +3342,11 @@
   // 수치는 위쪽 PEEL_TUNING.ear_cast 에서 조정
   // ============================================================
   // 핀셋으로 당겨서 뽑는 방식을 쓰는 귀지 종류와, 지금 잡을 수 있는 상태인지
-  const TUG_TYPES = ['ear_cast', 'stone', 'flake', 'sticky', 'eardrum_flake', 'hairy_tangle'];
+  const TUG_TYPES = ['ear_cast', 'stone', 'scab', 'flake', 'sticky', 'eardrum_flake', 'hairy_tangle'];
   function tugTuning(w) { return (w && PEEL_TUNING[w.type]) || PEEL_TUNING.ear_cast; }
   function tugGrippable(w) {
     if (w.isRemoved || w.extracted || !TUG_TYPES.includes(w.type)) return false;
-    if (w.type === 'ear_cast' || w.type === 'stone') return !!w.loose && !w.detached; // 들뜬 대왕귀지·균열 난 결석
+    if (w.type === 'ear_cast' || w.type === 'stone' || w.type === 'scab') return !!w.loose && !w.detached; // 들뜬 대왕귀지·균열 난 결석·불린 딱지
     if (w.type === 'eardrum_flake') return true;                     // 고막 밀착 조각은 바로 집을 수 있음
     return !!w.detached;                                             // 귀이개·가위로 떼어낸 뒤
   }
@@ -5246,7 +5283,40 @@
     resizeCanvas();
   }
 
+  // 쌍둥이 연결 귀지의 가닥: 늘어질수록 팽팽해짐
+  function drawTwinStrands() {
+    const seen = {};
+    currentWaxes.forEach(w => {
+      if (w.type !== 'twin' || !w.linked || w.isRemoved || seen[w.twinKey]) return;
+      const p = twinPartner(w);
+      if (!p || !p.linked) return;
+      seen[w.twinKey] = true;
+      const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy) || 1;
+      if (!w.strandLen) w.strandLen = p.strandLen = d * 1.3;
+      const L = w.strandLen;
+      const slack = Math.max(0, 1 - d / L);
+      const sag = slack * d * 0.4 + 3;
+      const mx = (w.x + p.x) / 2 - (dy / d) * sag, my = (w.y + p.y) / 2 + (dx / d) * sag;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(w.x, w.y);
+      ctx.quadraticCurveTo(mx, my, p.x, p.y);
+      ctx.strokeStyle = 'rgba(55, 32, 12, 0.92)';
+      ctx.lineWidth = 3 + 3 * (0.4 + 0.6 * slack);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(238, 198, 124, 0.85)';
+      ctx.lineWidth = 1.4 + 1.6 * (0.4 + 0.6 * slack);
+      ctx.stroke();
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('✂️', mx, my - 6);
+      ctx.restore();
+    });
+  }
+
   function drawWaxes() {
+    drawTwinStrands();
     currentWaxes.forEach((w) => {
       if (w.isRemoved) return;
       if (w.scale > 1.001) w.scale = 1 + (w.scale - 1) * 0.85;
@@ -5500,6 +5570,39 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(w.emoji || '❔', 0, 1);
         ctx.textBaseline = 'alphabetic';
+      }
+      // 쌍둥이 연결 귀지의 한쪽 덩어리
+      else if (w.type === 'twin') {
+        paintWaxBody(w, r, { base: w.color, wet: 0.9, dry: 0, sx: 1, sy: 0.82, grain: 0.8, sprite: 'wax_sticky', spriteScale: 1.25 });
+        if (!w.linked) outlineWaxBlob(w, r, '#00e676', 2, 1, 0.82);
+      }
+      // 딱지 귀지: 불리기 전엔 딱 붙어 있고 가장자리에 핏기
+      else if (w.type === 'scab') {
+        paintWaxBody(w, r * 0.95, { base: '#6e4426', wet: 0.1, dry: 1, sx: 1, sy: 0.82, grain: 1.6, sprite: 'wax_scab', spriteScale: 1.15 });
+        sh.speck.slice(0, 7).forEach(pt => {
+          ctx.beginPath();
+          ctx.arc(pt.x * r * 0.85, pt.y * r * 0.7, Math.max(1.2, r * 0.07), 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(150, 30, 28, ${0.35 + 0.4 * pt.a})`;
+          ctx.fill();
+        });
+        if (w.loose) {
+          outlineWaxBlob(w, r * 0.95, '#00e676', 2, 1, 0.82);
+        } else {
+          ctx.restore();
+          ctx.save();
+          ctx.translate(w.x, w.y - r - 18);
+          const pct = Math.min(1, (w.softness || 0) / SCAB_SOFT_MIN);
+          ctx.fillStyle = 'rgba(0,0,0,0.75)';
+          ctx.fillRect(-45, -8, 90, 16);
+          ctx.fillStyle = '#00d2ff';
+          ctx.fillRect(-43, -6, 86 * pct, 12);
+          ctx.fillStyle = '#fff';
+          ctx.font = '10px "JetBrains Mono"';
+          ctx.textAlign = 'center';
+          ctx.fillText(`💧 불리기 ${Math.round(pct * 100)}%`, 0, 2);
+          ctx.restore();
+          return;
+        }
       }
       else if (w.type === 'stone') {
         const vb = w.vibe || 0;
@@ -6162,6 +6265,48 @@
   // 번지는 곰팡이: 가만히 두면 단계가 올라 커지고, 닦아야 하는 횟수(획)가 늘어남
   const MOLD_TUNING = { growMs: 9000, maxLevel: 2, growK: 0.28 };
   let lastMoldT = 0, swabStroke = 0;
+  const SCAB_SOFT_MIN = 70;   // 딱지: 이만큼 불려야 떼어낼 수 있음 (연화제 2방울)
+
+  function distToSeg(px, py, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+    return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+  }
+  function twinPartner(w) {
+    return w.twinKey ? currentWaxes.find(x => x !== w && x.twinKey === w.twinKey && !x.isRemoved) : null;
+  }
+  // 이어진 쌍둥이 한쪽을 끌면 짝이 가닥 길이만큼만 끌려옴
+  function dragTwinPartner(g) {
+    const p = twinPartner(g);
+    if (!p || !p.linked) return;
+    const L = g.strandLen || p.strandLen;
+    if (!L) return;
+    const d = Math.hypot(g.x - p.x, g.y - p.y);
+    if (d > L) { const k = (d - L) / d; p.x += (g.x - p.x) * k; p.y += (g.y - p.y) * k; }
+  }
+  // 이어진 채로 한쪽을 뽑아 내면 짝이 뜯겨서 부스러기로 흩어짐
+  function twinYank(w) {
+    if (!w || w.type !== 'twin' || !w.linked) return;
+    const p = twinPartner(w);
+    w.linked = false;
+    if (!p || !p.linked) return;
+    p.linked = false;
+    p.isRemoved = true;
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      spawnPiece(p, { type: 'crumb', x: p.x + Math.cos(a) * 14, y: p.y + Math.sin(a) * 14, size: 20, color: '#a9784a', hp: 0, maxHp: 0,
+        weight: Math.round((p.weight / 3) * 100) / 100, twinKey: undefined, linked: false });
+    }
+    pain = Math.min(100, pain + 18);
+    updatePainUI();
+    window.asmrAudio.playPeelTear();
+    window.asmrAudio.playOuch();
+    buzz([40, 30, 40]);
+    peelBurst(p.x, p.y, 'rgba(120, 80, 40, 0.9)', 8, 4);
+    showFloatingFeedback('가닥이 당겨져 짝이 부서졌다! 💢', p.x, p.y - 25, '#ff3d71');
+    showDialog('이어진 채로 뽑으면 짝이 뜯겨 부스러기가 돼요! 다음엔 ✂️ 가위로 가닥을 먼저 자르세요. 💨 부스러기는 흡입기로', 4200);
+    updateCleanProgress();
+  }
   function updateMolds(now) {
     const dt = lastMoldT ? Math.min(100, now - lastMoldT) : 16;
     lastMoldT = now;
@@ -6521,6 +6666,25 @@
       });
     }
 
+    // 1b. [미세 의료 가위] 쌍둥이 연결 귀지의 가닥 자르기
+    if (activeTool === 'scissors' && mouse.isDown) {
+      const doneKeys = {};
+      currentWaxes.forEach(w => {
+        if (w.type !== 'twin' || !w.linked || w.isRemoved || doneKeys[w.twinKey]) return;
+        const pr = twinPartner(w);
+        if (!pr || !pr.linked) return;
+        doneKeys[w.twinKey] = true;
+        if (distToSeg(mouse.x, mouse.y, w, pr) < 20) {
+          if (!consumeMove()) return;
+          w.linked = false;
+          pr.linked = false;
+          window.asmrAudio.playScissorSnip();
+          showFloatingFeedback('싹둑! 가닥을 잘랐다 ✂️', mouse.x, mouse.y - 25, '#00e676');
+          showDialog('가닥이 끊어졌어요! 이제 🤏 핀셋으로 하나씩 뽑아내세요.');
+        }
+      });
+    }
+
     // 2. [귀이개] 🥄
     if (activeTool === 'pick' && mouse.isDown) {
       const moveDist = Math.hypot(mouse.x - mouse.prevX, mouse.y - mouse.prevY);
@@ -6532,6 +6696,14 @@
             if (Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.85 && now - (w.hintAt || 0) > 2600) {
               w.hintAt = now;
               showDialog('돌처럼 단단해서 귀이개로는 안 긁혀요! 💧 연화제 1방울 → 🔔 소리굽쇠로 진동을 주세요');
+            }
+            return;
+          }
+
+          if (w.type === 'scab') {
+            if (Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.85 && now - (w.hintAt || 0) > 2600) {
+              w.hintAt = now;
+              showDialog('딱지가 딱 붙어서 귀이개로는 안 떨어져요! 💧 연화제로 불려 주세요');
             }
             return;
           }
@@ -6663,6 +6835,7 @@
     if (activeTool === 'tweezers' && grippedWax) {
       grippedWax.x = mouse.x;
       grippedWax.y = mouse.y;
+      if (grippedWax.type === 'twin' && grippedWax.linked) dragTwinPartner(grippedWax);
 
       // 주황 식신 몬스터의 현재 입 위치 (자유 유영 monsterPos 기준)
       // 이미지 내 입 중심 오프셋 (monsterPos 중심 기준 약간 위/중앙 y - 8)
@@ -6689,6 +6862,7 @@
           rejectFeeding(grippedWax);
           grippedWax = null;
         } else {
+          twinYank(grippedWax);
           grippedWax.isRemoved = true;
           feedGiant(grippedWax);
           grippedWax = null;
@@ -6697,6 +6871,7 @@
       } else if (mouse.y > rect.height - 35 || distFromCenter > canalRadius * 1.25) {
         // 화면 외곽으로 빼내는 경우
         if (!consumeMove()) return;
+        twinYank(grippedWax);
         grippedWax.isRemoved = true;
         feedGiant(grippedWax);
         grippedWax = null;
@@ -6908,6 +7083,15 @@
               break;
             }
 
+            if (w.type === 'scab' && !w.loose) {
+              pain = Math.min(100, pain + 14);
+              updatePainUI();
+              window.asmrAudio.playOuch();
+              peelBurst(w.x, w.y, 'rgba(170, 30, 30, 0.9)', 6, 3);
+              showFloatingFeedback('아야! 피가 비쳐요 🩸', w.x, w.y - 25, '#ff3d71');
+              showDialog('딱지가 딱 붙어서 억지로 떼면 피가 나요! 💧 연화제로 먼저 불려 주세요', 3200);
+              return;
+            }
             if (w.type === 'jelly' && w.detached) { burstJelly(w); break; }
 
             if (w.detached) {
@@ -6959,7 +7143,14 @@
               w.softness = Math.min(100, w.softness + 35);
               window.asmrAudio.playFizz();
               showFloatingFeedback(`연화 중.. 뽀글뽀글 ${Math.round(w.softness)}% (남은약: ${remainingDropsAmmo}방울)`, w.x, w.y - 20, '#00d2ff');
-              if (w.softness >= 100 && w.type !== 'ear_cast' && w.type !== 'stone') {
+              if (w.type === 'scab' && w.softness >= SCAB_SOFT_MIN && !w.loose) {
+                w.loose = true;
+                w.castProgress = 0;
+                w.homeX = w.x;
+                w.homeY = w.y;
+                showFloatingFeedback('딱지가 불었다! 🤏 천천히 당겨 떼세요', w.x, w.y - 35, '#00e676');
+              }
+              if (w.softness >= 100 && w.type !== 'ear_cast' && w.type !== 'stone' && w.type !== 'scab') {
                 w.detached = true;
                 showFloatingFeedback('연화 완료! 핀셋으로 뽑으세요', w.x, w.y - 35, '#00e676');
               }
