@@ -624,7 +624,7 @@
       title: '고막(Eardrum) 밀착형 초박막 낙엽 귀지',
       patient: '#04 [극비위험] 고막 밀착 얇은 귀지',
       depth: '21.5 mm',
-      maxMoves: 18,
+      maxMoves: 24, // 18 → 24: 입 다문 괴물 벌칙(실수 1번에 이동 2회)을 감당할 수 있게
       dropsAmmo: 2,
       targetWeight: 0.90,
       description: '민감한 고막 바로 위에 찰싹 붙어있습니다! 고막을 세게 건드리면 극심한 통증이 발생하니 초정밀 핀셋으로만 다루세요!',
