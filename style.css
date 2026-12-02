@@ -1858,3 +1858,46 @@ body.pouch-mode #dialog-bubble { pointer-events: none; }
 @media (max-width: 600px) {
   body.pouch-mode.pouch-open #dialog-bubble { bottom: 190px; }
 }
+
+/* 귀 클로즈업 단계: 오른쪽 도구 선택 */
+#closeup-tools {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#closeup-tools.hidden { display: none; }
+.ctool-btn {
+  width: 68px;
+  padding: 8px 4px 6px;
+  background: rgba(20, 26, 34, 0.82);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.ctool-btn .ctool-icon { font-size: 24px; line-height: 1.1; }
+.ctool-btn .ctool-name { font-size: 12px; font-weight: 700; }
+.ctool-btn .ctool-hint { font-size: 9px; opacity: 0.7; white-space: nowrap; }
+.ctool-btn.active {
+  background: linear-gradient(135deg, rgba(0, 210, 255, 0.3), rgba(0, 150, 255, 0.15));
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 14px rgba(0, 210, 255, 0.45);
+}
+@media (max-width: 600px) {
+  #closeup-tools { right: 4px; gap: 6px; }
+  .ctool-btn { width: 60px; padding: 6px 2px 5px; }
+  .ctool-btn .ctool-icon { font-size: 22px; }
+}

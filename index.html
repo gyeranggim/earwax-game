@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>내시경 귀청소 & 전문 메디컬 ASMR 클리닉 - Ear Cleaning Clinic Master</title>
-  <link rel="stylesheet" href="style.css?v=20261203n">
+  <link rel="stylesheet" href="style.css?v=20261203o">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -118,6 +118,19 @@
 
       <!-- 플로팅 알림/피드백 메시지 -->
       <div id="feedback-layer"></div>
+
+      <!-- 귀 클로즈업 단계: 오른쪽 도구 선택 (귀이개 / 핀셋 / 흡입기) -->
+      <aside id="closeup-tools" class="hidden" aria-label="클로즈업 도구">
+        <button class="ctool-btn active" data-ctool="pick" title="귀이개: 귀지 막의 가장자리를 따라 긁어 들어올립니다">
+          <span class="ctool-icon">🥄</span><span class="ctool-name">귀이개</span><span class="ctool-hint">가장자리 들기</span>
+        </button>
+        <button class="ctool-btn" data-ctool="tweezers" title="핀셋: 들어올린 곳을 집어 천천히 당기면 막이 통째로 빠집니다">
+          <span class="ctool-icon">🤏</span><span class="ctool-name">핀셋</span><span class="ctool-hint">집어서 당기기</span>
+        </button>
+        <button class="ctool-btn" data-ctool="suction" title="흡입기: 벽에 남은 가루를 빨아들입니다">
+          <span class="ctool-icon">💨</span><span class="ctool-name">흡입기</span><span class="ctool-hint">가루 흡입</span>
+        </button>
+      </aside>
 
       <!-- 손님 리액션 말풍선 -->
       <div id="dialog-bubble" class="hidden">
@@ -339,7 +352,7 @@
     </div>
   </div>
 
-  <script src="audio.js?v=20261203n"></script>
-  <script src="game.js?v=20261203n"></script>
+  <script src="audio.js?v=20261203o"></script>
+  <script src="game.js?v=20261203o"></script>
 </body>
 </html>
