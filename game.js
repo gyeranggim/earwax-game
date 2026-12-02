@@ -124,9 +124,30 @@
   let animationFrameId = null;
 
   // ============================================================
-  // 대왕귀지 통째로 뽑기 튜닝값. 손맛 조정은 여기 숫자만 바꾸면 됩니다.
+  // 박리 모델 튜닝값 (양파껍질 프로토타입). 손맛 조정은 여기 숫자만 바꾸면 됩니다.
+  // 길이 단위는 귀지 반지름(r) 배수, 속도는 px/프레임(약 60fps 기준)
   // ============================================================
   const PEEL_TUNING = {
+    onion_peel: {
+      edgeInner: 0.6,       // 가장자리 판정 시작 (타원 기준 0=중심, 1=테두리)
+      edgeOuter: 1.3,       // 가장자리 판정 끝 (테두리 바깥 약간까지)
+      centerZone: 0.42,     // 이 안쪽을 긁으면 통증 (가운데 긁기 금지)
+      centerPain: 0.5,      // 가운데 긁을 때 프레임당 통증
+      liftPerPx: 0.013,     // 가장자리를 1px 긁을 때마다 들림 진행도 (1이 되면 모서리가 다 들림)
+      liftArc: 0.7,         // 처음 조금 들릴 때 모서리 위치가 따라오는 각도 범위 (라디안)
+      gripMinLift: 0.4,     // 이만큼 들렸으면 다 안 들렸어도 핀셋으로 집을 수 있음
+      gripRadius: 0.5,      // 들린 부분에서 이 거리(r배) 안을 핀셋으로 집어야 함
+      warnTension: 0.7,     // 게이지가 빨갛게 변하는 속도 비율 (1이 되면 찢어짐)
+      tearSpeed: 0.14,      // 이 속도(r배/프레임)보다 휙 당기면 찢어짐 (털 뽑기와 비슷한 감)
+      tearAfter: 0.15,      // 이만큼 벗겨진 뒤부터 찢어짐 판정 (잡자마자 찢어지지 않게)
+      peelLen: 1.6,         // 끝까지 벗기려면 당겨야 하는 거리 (r배)
+      tearPain: 18,         // 찢어질 때 통증
+      tearExtraMove: 1,     // 찢어질 때 추가로 소모되는 이동 횟수
+      tearKeepLift: 0.5,    // 찢어진 뒤 남은 껍질의 들림 진행도 (다시 들어올리기 시작점)
+      releaseFreezeMs: 120, // 쑥 빠지는 순간 화면 멈춤 시간
+      releaseShakePx: 2,    // 쑥 빠지는 순간 화면 흔들림 폭
+      releaseShakeMs: 220
+    },
     // 대왕귀지(ear_cast) 통째로 뽑기 — 길이는 px 단위
     ear_cast: {
       gripRadius: 0.55,     // 귀지 중심에서 이 거리(크기배) 안을 핀셋으로 잡아야 함
@@ -150,6 +171,8 @@
   let castSpeed = 0;
   let castMuffled = false;     // 귀가 막혀 소리가 먹먹한 상태
   let castFlashAt = 0, castFlashX = 0, castFlashY = 0;
+  let grippedPeel = null;      // 핀셋으로 벗기는 중인 양파껍질 귀지
+  let peelSpeed = 0;           // 부드럽게 평균낸 당김 속도
   const peelScars = [];        // 껍질이 떨어진 자리의 밝은/붉은 자국
   let hitStopUntil = 0;
   let shakeUntil = 0;
@@ -662,6 +685,11 @@
           isCracked: false,
           hairCut: w.hairCut !== undefined ? w.hairCut : true,
           peeled: !!w.peeled,
+          liftProgress: 0,     // 귀이개로 가장자리를 들어올린 정도 (0~1)
+          liftTheta: null,     // 들어올리는 모서리의 각도 (귀지 기준 타원 각도)
+          lifted: false,
+          peelProgress: 0,     // 핀셋으로 벗겨낸 정도 (0~1)
+          peelTension: 0,
           weight: w.weight || 0.1,
           detached: w.detached,
           angle: (Math.random() - 0.5) * 0.3,
@@ -739,6 +767,7 @@
     const stage = STAGES[index];
 
     gamePhase = 'relax';
+    closeup = null;
     tension = 100;
     pain = 0;
     maxMoves = stage.maxMoves;
@@ -782,6 +811,7 @@
     updateDropsAmmoUI();
 
     grippedWax = null;
+    grippedPeel = null;
     grippedCast = null;
     castFlashAt = 0;
     castMuffled = false;
@@ -897,7 +927,7 @@
     window.asmrAudio.playRelaxDing();
 
     showFloatingFeedback('🧘‍♀️ 뇌가 녹는 스파 완료! 🧘‍♀️', canvas.getBoundingClientRect().width / 2, 180, '#00e676');
-    showDialog('환자가 깊은 릴랙스 상태에 들어갔습니다. 내시경 진입!');
+    showDialog('환자가 깊은 릴랙스 상태에 들어갔습니다. 귓구멍을 가까이 볼게요 🔍');
 
     setTimeout(() => {
       window.asmrAudio.playTransitionWhoosh();
@@ -908,7 +938,7 @@
       transitionProgress += 0.035;
       if (transitionProgress >= 1) {
         clearInterval(zoomInterval);
-        enterProcedurePhase();
+        enterCloseupPhase();
       }
     }, 16);
   }
@@ -1733,7 +1763,9 @@
     guasha: 'assets/processed/guasha.jpg',
     handFront: 'assets/processed/hand_front.png',
     handThumb: 'assets/processed/hand_thumb.png',
-    foamHand: 'assets/processed/foam_hand.png'
+    foamHand: 'assets/processed/foam_hand.png',
+    closeup: 'assets/processed/ear_closeup.jpg',     // 귓구멍 클로즈업 사진 (jpg 또는 png 중 있는 것)
+    closeupPng: 'assets/processed/ear_closeup.png'
   };
 
   function loadImages() {
@@ -2333,9 +2365,51 @@
 
   // --- 7대 다채로운 귀지 렌더링 (실사 질감) ---
   // ============================================================
-  // 공용 효과 (입자, 진동, 대왕귀지가 빠진 자리의 벽 자국)
+  // 양파껍질 박리 모델 (들어올리기 → 집기 → 장력 유지하며 당기기 → 쑥 / 찢어짐)
+  // 수치는 위쪽 PEEL_TUNING.onion_peel 에서 조정
   // ============================================================
   const ONION_RY = 0.62; // 양파껍질 시트의 세로/가로 비율 (그리기 모양과 맞춤)
+
+  // 들어올린 모서리의 화면 좌표(L), 바깥 방향(dir), 크기 정보
+  function onionLiftFrame(w) {
+    const t = w.liftTheta || 0;
+    const r = w.size / 2;
+    const k = w.scale || 1;
+    const lx = r * Math.cos(t);
+    const ly = ONION_RY * r * Math.sin(t);
+    let nx = Math.cos(t);
+    let ny = Math.sin(t) / ONION_RY;
+    const nl = Math.hypot(nx, ny) || 1;
+    nx /= nl; ny /= nl;
+    const ca = Math.cos(w.angle), sa = Math.sin(w.angle);
+    return {
+      L: { x: w.x + (lx * ca - ly * sa) * k, y: w.y + (lx * sa + ly * ca) * k },
+      dir: { x: nx * ca - ny * sa, y: nx * sa + ny * ca },
+      local: { lx, ly, nx, ny },
+      r: r * k,
+      span: 2 * Math.hypot(lx, ly) * k
+    };
+  }
+
+  // 들린 모서리가 접혀 올라간 깊이 (시트 좌표, 들림 진행도에 비례)
+  function onionFoldDepth(w) {
+    const lp = w.lifted ? 1 : Math.max(0, Math.min(1, w.liftProgress));
+    const t = w.liftTheta || 0;
+    const r = w.size / 2;
+    const span = 2 * Math.hypot(r * Math.cos(t), ONION_RY * r * Math.sin(t));
+    return span * (0.05 + 0.15 * lp);
+  }
+
+  // 화면 좌표 → 시트 기준 (타원 정규화 거리 de, 타원 각도 theta)
+  function onionLocal(w, x, y) {
+    const ca = Math.cos(w.angle), sa = Math.sin(w.angle), k = w.scale || 1;
+    const dx = x - w.x, dy = y - w.y;
+    const lx = (dx * ca + dy * sa) / k;
+    const ly = (-dx * sa + dy * ca) / k;
+    const r = w.size / 2;
+    const ex = lx / r, ey = ly / (ONION_RY * r);
+    return { de: Math.hypot(ex, ey), theta: Math.atan2(ey, ex) };
+  }
 
   function peelBurst(x, y, color, n, spread) {
     for (let i = 0; i < n; i++) {
@@ -2352,6 +2426,275 @@
 
   function buzz(pattern) {
     try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* 진동 미지원 기기 */ }
+  }
+
+  // 귀이개로 긁기: 가장자리만 모서리를 들어올리고, 가운데는 통증
+  function scrapeOnionEdge(w, moveDist, now) {
+    const T = PEEL_TUNING.onion_peel;
+    if (w.lifted) {
+      if (Math.random() < 0.02) showDialog('모서리가 들렸어요! 🤏 핀셋으로 반짝이는 모서리를 집고 천천히 당기세요.');
+      return;
+    }
+    const p = onionLocal(w, mouse.x, mouse.y);
+    if (p.de < T.centerZone) {
+      pain = Math.min(100, pain + T.centerPain);
+      updatePainUI();
+      if (now - lastScrapeSoundTime > 260) {
+        window.asmrAudio.playOuch();
+        lastScrapeSoundTime = now;
+      }
+      if (Math.random() < 0.04) showDialog('가운데를 긁으면 아파요! 껍질 가장자리를 따라 살살 긁어 모서리를 들어올리세요.');
+      return;
+    }
+    if (p.de < T.edgeInner || p.de > T.edgeOuter) return;
+
+    // 처음 긁은 곳이 들리는 모서리가 됨. 가장자리 어디를 긁어도 들림은 계속 쌓이고 줄어들지 않음
+    if (w.liftTheta === null) {
+      w.liftTheta = p.theta;
+    } else if (w.liftProgress < 0.25) {
+      // 아주 조금 들렸을 때만, 가까운 곳을 긁으면 모서리 위치가 살짝 따라옴
+      let d = p.theta - w.liftTheta;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < T.liftArc) w.liftTheta += d * 0.1;
+    }
+    // 실제로 커서가 움직인 거리만 셈 (멈춰 있는 프레임은 들림이 쌓이지 않게)
+    const fresh = w.scrapeAt && now - w.scrapeAt < 120;
+    const realMove = fresh ? Math.min(30, Math.hypot(mouse.x - w.scrapeX, mouse.y - w.scrapeY)) : 0;
+    w.scrapeX = mouse.x;
+    w.scrapeY = mouse.y;
+    w.scrapeAt = now;
+    w.liftProgress = Math.min(1, w.liftProgress + realMove * T.liftPerPx);
+    if (now - lastScrapeSoundTime > 70) {
+      window.asmrAudio.playScrape(0.7, false);
+      lastScrapeSoundTime = now;
+    }
+    if (Math.random() < 0.3) peelBurst(mouse.x, mouse.y, 'rgba(255, 245, 225, 0.85)', 1, 1.5);
+
+    if (w.liftProgress >= 1) {
+      w.lifted = true;
+      window.asmrAudio.playPeeling();
+      const f = onionLiftFrame(w);
+      showFloatingFeedback('모서리가 들렸다! 🧅', f.L.x, f.L.y - 22, '#ffe600');
+      showDialog('껍질 모서리가 들렸습니다! 🤏 핀셋으로 들린 모서리를 집고, 바깥쪽으로 천천히 당기세요.');
+    }
+  }
+
+  // 핀셋 누르는 순간: 양파껍질과 관련된 입력이면 true (일반 집기 판정 건너뜀)
+  function tryGripOnion() {
+    const T = PEEL_TUNING.onion_peel;
+    // 이미 떨어진 조각(벗겨낸 껍질·찢어진 조각 등)이 핀셋 아래에 있으면 그걸 먼저 집게 양보
+    const looseUnder = currentWaxes.some(w => !w.isRemoved && w.detached && Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.9);
+    if (looseUnder) return false;
+    for (let i = currentWaxes.length - 1; i >= 0; i--) {
+      const w = currentWaxes[i];
+      if (w.isRemoved || w.type !== 'onion_peel' || w.detached) continue;
+      const dist = Math.hypot(mouse.x - w.x, mouse.y - w.y);
+      // 어느 정도(gripMinLift) 들렸으면 다 들리지 않았어도 집을 수 있음
+      const grabbable = w.lifted || (w.liftTheta !== null && w.liftProgress >= T.gripMinLift);
+      if (!grabbable) {
+        if (dist < w.size * 0.9) {
+          showDialog('아직 벽에 붙어 있어요! 🥄 귀이개로 가장자리를 긁어 모서리부터 들어올리세요.');
+          return true;
+        }
+        continue;
+      }
+      const f = onionLiftFrame(w);
+      // 들린(접혀 올라간) 부분 어디든, 이미 벗겨져 늘어진 날개 끝도 집을 수 있게
+      const tipD = w.peelProgress * f.span * 0.55 + 6;
+      const tip = { x: f.L.x - f.dir.x * w.peelProgress * f.span + f.dir.x * tipD, y: f.L.y - f.dir.y * w.peelProgress * f.span + f.dir.y * tipD };
+      const fd = onionFoldDepth(w) * 2 * (w.scale || 1);
+      let dGrip = Math.hypot(mouse.x - tip.x, mouse.y - tip.y);
+      for (let k = 0; k <= 4; k++) {
+        const q = { x: f.L.x - f.dir.x * fd * k / 4, y: f.L.y - f.dir.y * fd * k / 4 };
+        dGrip = Math.min(dGrip, Math.hypot(mouse.x - q.x, mouse.y - q.y));
+      }
+      if (dGrip < T.gripRadius * f.r + 14) {
+        if (!w.lifted) { w.lifted = true; w.liftProgress = 1; }
+        w.pullStartX = mouse.x;
+        w.pullStartY = mouse.y;
+        w.pullBase = w.peelProgress;
+        grippedPeel = w;
+        w.gripX = mouse.x;
+        w.gripY = mouse.y;
+        peelSpeed = 0;
+        window.asmrAudio.playPop(0.9);
+        window.asmrAudio.startPeelPull();
+        showFloatingFeedback('집었다! 바깥쪽으로 천천히 🤏', mouse.x, mouse.y - 25, '#00e676');
+        return true;
+      }
+      if (dist < w.size * 0.9) {
+        showDialog('반짝이는 들린 모서리를 정확히 집어야 해요!');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function endPeelGrip(quiet) {
+    const w = grippedPeel;
+    grippedPeel = null;
+    window.asmrAudio.stopPeelPull();
+    if (!w) return;
+    w.peelTension = 0;
+    if (!quiet && w.peelProgress > 0 && w.peelProgress < 1) {
+      showDialog('손을 떼서 멈췄어요. 들린 모서리를 다시 집고 이어서 천천히 당기세요.');
+    }
+  }
+
+  // 매 프레임: 장력 = (모서리에서 당긴 거리 - 이미 벗겨진 길이) / 허용 늘어남
+  function updatePeelPull() {
+    const T = PEEL_TUNING.onion_peel;
+    const w = grippedPeel;
+    if (!w || w.isRemoved || activeTool !== 'tweezers' || !mouse.isDown) {
+      endPeelGrip(false);
+      return;
+    }
+    const f = onionLiftFrame(w);
+    const frameMove = Math.hypot(mouse.x - w.gripX, mouse.y - w.gripY);
+    w.gripX = mouse.x;
+    w.gripY = mouse.y;
+    peelSpeed = peelSpeed * 0.5 + frameMove * 0.5;
+
+    // 털 뽑기처럼: 집은 곳에서 당긴 거리만큼 껍질이 쭈욱 딸려 올라옴 (방향은 자유)
+    const pulled = Math.hypot(mouse.x - w.pullStartX, mouse.y - w.pullStartY);
+    const reach = w.pullBase + pulled / (T.peelLen * f.r);
+    // 장력 = 당기는 속도가 찢어지는 기준에 얼마나 가까운지 (게이지·소리·붉은 경고)
+    const tension = peelSpeed / (T.tearSpeed * f.r);
+    w.peelTension = tension;
+    window.asmrAudio.setPeelTension(Math.min(1.3, 0.3 + tension), peelSpeed);
+
+    if (tension > 1 && reach > T.tearAfter) {
+      tearOnion(w, 'speed');
+      return;
+    }
+    if (reach > w.peelProgress) {
+      w.peelProgress = Math.min(1, reach);
+      if (Math.random() < 0.3) {
+        const d = w.peelProgress * f.span;
+        peelBurst(f.L.x - f.dir.x * d, f.L.y - f.dir.y * d, 'rgba(255, 238, 215, 0.9)', 1, 1.2);
+      }
+    }
+    if (w.peelProgress >= 1) releaseOnion(w, f);
+  }
+
+  // 찢어짐: 벗겨진 부분이 조각으로 떨어지고, 남은 껍질은 다시 들어올려야 함
+  function tearOnion(w, why) {
+    const T = PEEL_TUNING.onion_peel;
+    endPeelGrip(true);
+    window.asmrAudio.playPeelTear();
+    buzz([25, 40, 25]);
+    pain = Math.min(100, pain + T.tearPain);
+    updatePainUI();
+    for (let i = 0; i < T.tearExtraMove; i++) {
+      if (!consumeMove()) break;
+    }
+
+    const frac = Math.max(0.25, w.peelProgress);
+    const fragWeight = (w.weight || 1) * 0.35 * frac;
+    w.weight = Math.max(0.05, (w.weight || 1) - fragWeight);
+    currentWaxes.push({
+      id: `frag-${Date.now()}`,
+      type: 'flake',
+      x: mouse.x,
+      y: mouse.y,
+      initialX: mouse.x,
+      initialY: mouse.y,
+      size: Math.max(16, w.size * 0.26 * (0.6 + frac)),
+      color: '#e9dcc4',
+      hp: 6,
+      maxHp: 6,
+      softness: 100,
+      crackHp: 0,
+      isCracked: false,
+      hairCut: true,
+      peeled: true,
+      liftProgress: 0,
+      liftTheta: null,
+      lifted: false,
+      peelProgress: 0,
+      peelTension: 0,
+      weight: fragWeight,
+      detached: true,
+      angle: Math.random() * Math.PI * 2,
+      scale: 1,
+      isRemoved: false
+    });
+    totalItemsCount++;
+    updateCleanProgress();
+
+    w.peelProgress = 0;
+    w.lifted = false;
+    w.liftProgress = T.tearKeepLift;
+    w.size *= 0.92;
+    peelBurst(mouse.x, mouse.y, 'rgba(255, 120, 120, 0.85)', 8, 4);
+    peelBurst(mouse.x, mouse.y, 'rgba(255, 240, 220, 0.9)', 8, 3);
+    showFloatingFeedback(why === 'speed' ? '찌익! 너무 휙 당겼어요 💢' : '찌익! 너무 세게 당겼어요 💢', mouse.x, mouse.y - 28, '#ff3d71');
+    showDialog('껍질이 찢어졌어요 😣 찢어진 조각은 핀셋으로 치우고, 남은 껍질은 귀이개로 다시 가장자리부터 들어올리세요.', 3500);
+  }
+
+  // 해방: 쑥 빠지는 순간 (스냅 소리, 잠깐 멈춤, 화면 흔들림, 벽 자국)
+  function releaseOnion(w, f) {
+    const T = PEEL_TUNING.onion_peel;
+    endPeelGrip(true);
+    window.asmrAudio.playPeelSnap();
+    buzz(35);
+    const t = performance.now();
+    hitStopUntil = t + T.releaseFreezeMs;
+    shakeUntil = t + T.releaseShakeMs;
+    shakeAmp = T.releaseShakePx;
+    peelScars.push({ x: w.x, y: w.y, size: w.size, angle: w.angle, born: t });
+
+    w.peeled = true;
+    w.detached = true;
+    w.peelProgress = 1;
+    w.peelTension = 0;
+    w.scale = 1.3;
+    w.x = mouse.x;
+    w.y = mouse.y;
+    grippedWax = w;
+
+    peelBurst(f.L.x, f.L.y, 'rgba(255, 250, 235, 0.95)', 14, 5);
+    showFloatingFeedback('쑥! 통째로 벗겨냄 🧅✨', mouse.x, mouse.y - 30, '#00e676');
+    showDialog('시원하게 통째로 벗겨졌어요! 그대로 몬스터 입이나 화면 밖으로 옮기세요.');
+  }
+
+  // 벗겨지는 날개(늘어난 껍질)를 화면 좌표로 그림
+  function drawOnionFlaps() {
+    // 들린 귀퉁이 자체는 drawWaxes 에서 그림. 여기서는 잡고 당기는 동안의 속도 게이지와 떨어지는 섬유만
+    const T = PEEL_TUNING.onion_peel;
+    const w = grippedPeel;
+    if (!w || w.isRemoved || w.detached) return;
+    const tension = w.peelTension || 0;
+    ctx.save();
+    // 아직 붙어 있는 경계에서 실처럼 늘어나는 섬유 (빠르게 당길수록 많이)
+    if (tension > 0.35) {
+      const f = onionLiftFrame(w);
+      const d = Math.max(onionFoldDepth(w) * (w.scale || 1), w.peelProgress * f.span);
+      const F = { x: f.L.x - f.dir.x * d, y: f.L.y - f.dir.y * d };
+      const u = { x: -f.dir.y, y: f.dir.x };
+      ctx.strokeStyle = 'rgba(255, 235, 215, ' + (0.2 + 0.4 * Math.min(1, tension)) + ')';
+      ctx.lineWidth = 0.8;
+      for (let i = -3; i <= 3; i++) {
+        const bx = F.x + u.x * f.r * 0.45 * (i / 3.4);
+        const by = F.y + u.y * f.r * 0.45 * (i / 3.4);
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + f.dir.x * (3 + tension * 6), by + f.dir.y * (3 + tension * 6));
+        ctx.stroke();
+      }
+    }
+    // 속도 게이지 (핀셋 끝 둘레): 초록 = 괜찮음, 빨강 = 너무 빨라서 찢어지기 직전
+    const R = 17;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.arc(mouse.x, mouse.y, R, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = tension > T.warnTension ? '#ff3d71' : '#00e676';
+    ctx.beginPath();
+    ctx.arc(mouse.x, mouse.y, R, -Math.PI / 2, -Math.PI / 2 + Math.min(1, tension) * Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
 // 껍질이 떨어진 자리: 밝게 드러난 벽 + 금방 가라앉는 붉은기
@@ -4214,7 +4557,133 @@
       }
       // 2. [이비인후과] 양파껍질 원통형 각질 시트
       else if (w.type === 'onion_peel') {
-        paintOnionSheet(w); // 반투명 각질 텍스처 (분리되면 초록 테두리)
+        // 박리 중이면 벗겨진 부분(모서리 쪽)은 잘라내고, 드러난 벽은 분홍빛으로
+        let peelFrame = null;
+        if (!w.detached && w.liftTheta !== null) peelFrame = onionLiftFrame(w).local;
+        const sheetPath = () => onionOutlinePath(w); // 들쭉날쭉한 실사풍 외곽선
+        // 들린 모서리: 접힌 선(P)을 기준으로 귀퉁이가 올라와 있고, 핀셋으로 잡으면 그 귀퉁이가 핀셋 쪽으로 딸려 올라감
+        const liftShown = peelFrame && (w.liftProgress > 0 || w.lifted || w.peelProgress > 0 || w === grippedPeel);
+        const cutAt = liftShown ? Math.max(onionFoldDepth(w), (w.peelProgress || 0) * 2 * Math.hypot(peelFrame.lx, peelFrame.ly)) : 0;
+        if (peelFrame && cutAt > 0) {
+          const { lx, ly, nx, ny } = peelFrame;
+          const dd = cutAt;
+          const fx = lx - nx * dd, fy = ly - ny * dd;
+          const tx = -ny, ty = nx, big = r * 4;
+          // 껍질이 떨어져 드러난 벽 (분홍빛)
+          ctx.save();
+          sheetPath();
+          ctx.fillStyle = 'rgba(255, 170, 170, 0.3)';
+          ctx.fill();
+          ctx.restore();
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(fx + tx * big, fy + ty * big);
+          ctx.lineTo(fx - tx * big, fy - ty * big);
+          ctx.lineTo(fx - tx * big - nx * big, fy - ty * big - ny * big);
+          ctx.lineTo(fx + tx * big - nx * big, fy + ty * big - ny * big);
+          ctx.closePath();
+          ctx.clip();
+        }
+        // 시트 본체: 반투명 각질 텍스처
+        paintOnionSheet(w);
+        if (peelFrame && cutAt > 0) ctx.restore();
+
+        // 들린 귀퉁이 그리기: 잘린 귀퉁이(원래 모양 그대로)를 접힌 선 기준으로 옮겨 그림
+        //  - 그냥 들린 상태: 종이 모서리 접듯 뒤집혀 올라옴
+        //  - 핀셋으로 잡은 상태: 귀퉁이 끝이 핀셋 위치까지 늘어나며 딸려 올라옴
+        if (peelFrame && cutAt > 0.5) {
+          const { lx, ly, nx, ny } = peelFrame;
+          const lp = w.lifted ? 1 : Math.min(1, w.liftProgress);
+          const gripped = w === grippedPeel;
+          const ux = -ny, uy = nx, big = r * 4;
+          const Px = lx - nx * cutAt, Py = ly - ny * cutAt; // 접힌 선 위의 점
+          // 귀퉁이 끝이 갈 곳 (시트 좌표)
+          let Gx = Px - nx * cutAt, Gy = Py - ny * cutAt;
+          if (gripped) {
+            const ca = Math.cos(w.angle), sa = Math.sin(w.angle), k = w.scale || 1;
+            const mdx = mouse.x - w.x, mdy = mouse.y - w.y;
+            Gx = (mdx * ca + mdy * sa) / k;
+            Gy = (-mdx * sa + mdy * ca) / k;
+          }
+          const vx = (Gx - Px) / cutAt, vy = (Gy - Py) / cutAt;
+          // 접힌 선에서 바깥쪽(n) 방향은 v 로, 접힌 선 방향(u)은 그대로 두는 변환
+          const A00 = vx * nx + ux * ux, A01 = vx * ny + ux * uy;
+          const A10 = vy * nx + uy * ux, A11 = vy * ny + uy * uy;
+          const e = Px - (A00 * Px + A01 * Py), f2 = Py - (A10 * Px + A11 * Py);
+          const flipped = (vx * nx + vy * ny) < 0; // 뒤집혀 보이면 껍질 뒷면
+          const lift = gripped ? 1 : lp;
+          const cornerClip = () => {
+            ctx.beginPath();
+            ctx.moveTo(Px + ux * big, Py + uy * big);
+            ctx.lineTo(Px - ux * big, Py - uy * big);
+            ctx.lineTo(Px - ux * big + nx * big, Py - uy * big + ny * big);
+            ctx.lineTo(Px + ux * big + nx * big, Py + uy * big + ny * big);
+            ctx.closePath();
+            ctx.clip();
+          };
+          // (1) 들린 귀퉁이 아래 그림자: 높이 들릴수록 멀고 흐림
+          ctx.save();
+          ctx.translate(1.5 + 3 * lift, 2.5 + 4 * lift);
+          ctx.transform(A00, A10, A01, A11, e, f2);
+          cornerClip();
+          sheetPath();
+          ctx.fillStyle = 'rgba(20, 3, 6, ' + (0.22 + 0.25 * lift) + ')';
+          ctx.filter = 'blur(' + (2 + 2 * lift) + 'px)';
+          ctx.fill();
+          ctx.restore();
+          // (2) 귀퉁이 본체
+          ctx.save();
+          ctx.transform(A00, A10, A01, A11, e, f2);
+          cornerClip();
+          sheetPath();
+          // 같은 각질 텍스처가 귀퉁이와 함께 옮겨지고 늘어남
+          ctx.save();
+          ctx.globalAlpha = 0.95;
+          ctx.fillStyle = onionPattern(w);
+          ctx.fill();
+          ctx.restore();
+          // 접힌 선 쪽은 그늘, 끝으로 갈수록 빛을 받음 / 뒤집혔으면 뒷면이라 더 하얗고 매끈
+          const bg = ctx.createLinearGradient(Px, Py, lx, ly);
+          if (flipped) {
+            bg.addColorStop(0, 'rgba(120, 85, 55, 0.35)');
+            bg.addColorStop(0.35, 'rgba(255, 250, 238, 0.35)');
+            bg.addColorStop(1, 'rgba(255, 253, 246, 0.5)');
+          } else {
+            bg.addColorStop(0, 'rgba(90, 60, 35, 0.3)');
+            bg.addColorStop(0.5, 'rgba(255, 248, 230, 0.08)');
+            bg.addColorStop(1, 'rgba(255, 252, 240, 0.3)');
+          }
+          ctx.fillStyle = bg;
+          ctx.fill();
+          if (gripped && w.peelTension > PEEL_TUNING.onion_peel.warnTension) {
+            ctx.fillStyle = 'rgba(255, 70, 80, ' + Math.min(0.45, (w.peelTension - PEEL_TUNING.onion_peel.warnTension) * 1.5) + ')';
+            ctx.fill();
+          }
+          ctx.strokeStyle = 'rgba(255, 255, 250, 0.9)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+          // (3) 접힌 선(아직 붙어 있는 경계) 주름
+          ctx.save();
+          sheetPath();
+          ctx.clip();
+          ctx.beginPath();
+          ctx.moveTo(Px + ux * big, Py + uy * big);
+          ctx.lineTo(Px - ux * big, Py - uy * big);
+          ctx.strokeStyle = 'rgba(120, 85, 55, 0.6)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+          if (w.lifted && !gripped) {
+            // 들린 귀퉁이 끝에서 반짝임 → 여기를 핀셋으로 집기
+            const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+            ctx.beginPath();
+            ctx.arc(Gx, Gy, r * (0.16 + 0.04 * pulse), 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255, 230, 0, ' + (0.45 + 0.45 * pulse) + ')';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
       }
       // 3. [충격 이비인후과] 귓구멍 모형 원통형 주형 대왕귀지
       else if (w.type === 'ear_cast') {
@@ -4454,7 +4923,7 @@
 
   // --- 도구 커서 렌더링 ---
   function drawToolCursor() {
-    if (gamePhase === 'relax') return; // 1단계는 손가락으로 든 큰 도구를 따로 그림
+    if (gamePhase === 'relax' || gamePhase === 'closeup') return; // 1단계·클로즈업은 손가락으로 든 큰 도구를 따로 그림
     if (!mouse.isInside) return;
 
     ctx.save();
@@ -4802,6 +5271,8 @@
     const cx = rect.width / 2;
     const cy = rect.height / 2;
 
+    if (gamePhase === 'closeup') { updateCloseup(rect); return; }
+
     // ==========================================
     // 1단계: 외이(Outer Ear) 마사지 스파 페이즈
     // ==========================================
@@ -5069,13 +5540,9 @@
               hasMadeActionThisStroke = true;
             }
 
-            // 양파껍질 각질 시트 들추기
+            // 양파껍질 각질 시트: 가장자리를 따라 긁어야 모서리가 들림
             if (w.type === 'onion_peel') {
-              w.peeled = true;
-              w.detached = true;
-              window.asmrAudio.playPeeling();
-              showFloatingFeedback('스르륵! 각질 시트 분리 🧅', w.x, w.y - 25, '#ffe600');
-              showDialog('양파껍질 각질의 틈이 들렸습니다! 핀셋으로 잡고 당기세요.');
+              scrapeOnionEdge(w, moveDist, now);
               return;
             }
 
@@ -5178,6 +5645,10 @@
       });
     }
 
+    // 4-0. [악어 핀셋] 양파껍질 박리 중 (장력·찢어짐·해방)
+    if (grippedPeel) {
+      updatePeelPull(now);
+    }
     // 4-0b. [악어 핀셋] 대왕귀지 통째로 뽑는 중
     if (grippedCast) {
       updateCastPull(now);
@@ -5372,6 +5843,7 @@
         return;
       }
 
+      if (gamePhase === 'closeup') { closeupPointerDown(); return; }
       if (gamePhase !== 'procedure') return;
 
       if (activeTool === 'tuning_fork') {
@@ -5380,8 +5852,8 @@
       }
 
       // 악어 핀셋 집기 판정
-      if (activeTool === 'tweezers' && !grippedWax && tryGripCast()) {
-        // 대왕귀지를 집음 → 통째로 뽑기(당기기) 시작
+      if (activeTool === 'tweezers' && !grippedWax && (tryGripOnion() || tryGripCast())) {
+        // 양파껍질의 들린 모서리를 집음 → 박리(당기기) 시작
       } else if (activeTool === 'tweezers') {
         let found = null;
         for (let i = currentWaxes.length - 1; i >= 0; i--) {
@@ -5546,6 +6018,622 @@
     });
   }
 
+  // ============================================================
+  // 귓구멍 클로즈업: 마사지가 끝나면 귓구멍을 크게 보고, 벽에 둘러 붙은 황금빛 귀지 막을
+  // 구름칼로 테두리부터 긁어 가운데로 말아 넣은 뒤, 핀셋으로 구겨진 관째 뽑아냄
+  // 수치는 여기 CLOSEUP 만 바꾸면 됩니다. (길이 단위 R = 화면의 귓구멍 반지름)
+  // ============================================================
+  const CLOSEUP = {
+    holeX: 0.48,         // 클로즈업 사진에서 귓구멍 중심의 가로 위치 (0=왼쪽, 1=오른쪽)
+    holeY: 0.52,         // 세로 위치 (0=위, 1=아래)
+    holeR: 0.2,          // 귓구멍 반지름 (사진 짧은 변 대비 비율)
+    holeTilt: 0,         // 귓구멍 타원 기울기 (라디안)
+    holeSquash: 0.93,    // 귓구멍 타원 세로/가로 비
+    segments: 12,        // 막 둘레를 나눈 올(띠) 수 (구역마다 따로 말리고, 한 올씩 찢어 뺌)
+    gapRx: 0.2,          // 가운데 갈라진 틈의 가로 반지름 (R배)
+    gapRy: 0.5,          // 틈의 세로 반지름
+    gapTilt: 0.35,       // 틈 기울기
+    rollPerPx: 0.008,    // 테두리를 1px 긁을 때 그 구역이 말려 들어가는 정도 (1이면 다 말림)
+    rollSpread: 0.45,    // 옆 구역도 이 비율만큼 같이 말림
+    rollIn: 0.62,        // 다 말렸을 때 테두리가 가운데로 들어오는 정도
+    rollDone: 0.85,      // 구역이 이만큼 말리면 그 올을 핀셋으로 집을 수 있음
+    stripGrip: 0.3,      // 말린 입술(반짝 점)에서 이 거리(R배) 안을 핀셋으로 집어야 함
+    stripLen: 1.15,      // 한 올을 끝까지 찢어 빼려면 당겨야 하는 거리 (R배)
+    tearSpeed: 0.08,     // 이 속도(R배/프레임)보다 휙 당기면 올이 끊어짐
+    tearAfter: 0.15,     // 이만큼 당긴 뒤부터 끊어짐 판정
+    tearUnroll: 0.3,     // 끊어지면 그 구역이 이만큼 다시 펴짐 (다시 긁어야 함)
+    stripScore: 40,      // 한 올 뺄 때 점수
+    doneScore: 300,      // 전부 뺐을 때 보너스
+    maxZoom: 1.3,        // 넓은 화면에서 사진을 화면 높이 맞춤보다 최대 몇 배까지 키울지
+    fadeInMs: 700,       // 들어올 때 어둠이 걷히는 시간
+    outMs: 1100          // 끝나고 내시경으로 넘어가는 줌 시간
+  };
+  let closeup = null;
+
+  function enterCloseupPhase() {
+    gamePhase = 'closeup';
+    transitionProgress = 1;
+    const C = CLOSEUP;
+    const rnd = mulberry32(hashStr('closeup' + currentStageIndex));
+    const N = 96;
+    const rimJag = [], gapJag = [];
+    for (let i = 0; i < N; i++) { rimJag.push(0.96 + (rnd() - 0.5) * 0.06); gapJag.push(1 + (rnd() - 0.5) * 0.35); }
+    // 이웃과 섞어 부드럽게
+    const smooth = arr => arr.map((v, i) => (arr[(i + N - 1) % N] + v * 2 + arr[(i + 1) % N]) / 4);
+    const speck = [], folds = [], cracks = [];
+    for (let k = 0; k < 90; k++) speck.push({ a: rnd() * Math.PI * 2, t: 0.05 + rnd() * 0.9, s: 0.5 + rnd() * 1.5, l: rnd() });
+    for (let k = 0; k < 26; k++) folds.push({ a: rnd() * Math.PI * 2, t0: 0.05 + rnd() * 0.3, t1: 0.55 + rnd() * 0.4, bend: (rnd() - 0.5) * 0.25 });
+    for (let k = 0; k < 3; k++) cracks.push(rnd() * Math.PI * 2);
+    closeup = {
+      N, rimJag: smooth(rimJag), gapJag: smooth(smooth(gapJag)), speck, folds, cracks,
+      roll: new Array(C.segments).fill(0),
+      t0: performance.now(), outT0: 0,
+      gone: new Array(C.segments).fill(false),
+      grip: null, held: null, falling: [],
+      tool: 'cloud_knife', lastSound: 0, doneAt: 0, tearShake: 0, readySaid: false
+    };
+
+    phaseBadgeEl.textContent = '귀지 막 벗기기';
+    meterLabelEl.textContent = 'TENSION / 긴장도';
+    setPouchMode(false);
+    if (toolsRelaxEl) toolsRelaxEl.classList.add('hidden');
+    setTool('cloud_knife');
+    setTimeout(() => showDialog('귓구멍 벽에 황금빛 귀지 막이 빙 둘러 붙어 있어요! 구름칼로 막 테두리(벽과 닿은 곳)를 긁어서 말아 올리세요 🪒', 4800), 500);
+  }
+
+  // 화면 위의 귓구멍 위치와 사진 배치
+  function closeupGeom(rect) {
+    const W = rect.width, H = rect.height;
+    const im = IMG.closeup || IMG.closeupPng;
+    if (im) {
+      // 세로 사진이 넓은 화면에서 너무 확대되지 않게: 높이에 맞추되 최대 maxZoom 배까지만 더 키움 (남는 양옆은 흐린 배경)
+      const kh = H / im.height;
+      const k = Math.max(kh, Math.min(W / im.width, kh * CLOSEUP.maxZoom));
+      const iw = im.width * k, ih = im.height * k;
+      // 사진이 화면보다 작으면 가운데, 크면 귓구멍이 가운데 오되 화면 밖으로 안 나가게
+      const clampPos = (v, room) => room >= 0 ? room / 2 : Math.min(0, Math.max(room, v));
+      const ix = clampPos(W / 2 - CLOSEUP.holeX * iw, W - iw);
+      const iy = clampPos(H * 0.46 - CLOSEUP.holeY * ih, H - ih);
+      return { im, ix, iy, iw, ih, hx: ix + CLOSEUP.holeX * iw, hy: iy + CLOSEUP.holeY * ih, R: CLOSEUP.holeR * Math.min(iw, ih) };
+    }
+    return { im: null, hx: W / 2, hy: H * 0.46, R: Math.min(W, H) * 0.26 };
+  }
+
+  // 사진 양옆을 채우는 흐리고 어두운 배경 (크기별로 한 번만 만듦)
+  let closeupBackdropCache = null;
+  function closeupBackdrop(rect, im) {
+    const c = closeupBackdropCache;
+    if (c && c.w === rect.width && c.h === rect.height && c.im === im) return c.cv;
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(rect.width / 2));
+    cv.height = Math.max(1, Math.round(rect.height / 2));
+    const g = cv.getContext('2d');
+    const k = Math.max(cv.width / im.width, cv.height / im.height);
+    g.filter = 'blur(14px) brightness(0.55)';
+    g.drawImage(im, (cv.width - im.width * k) / 2, (cv.height - im.height * k) / 2, im.width * k, im.height * k);
+    closeupBackdropCache = { w: rect.width, h: rect.height, im, cv };
+    return cv;
+  }
+
+  // 사진이 없을 때 쓰는 임시 배경 (살결 + 깊은 귓구멍)
+  function drawCloseupFallback(rect, G) {
+    const W = rect.width, H = rect.height;
+    let g = ctx.createRadialGradient(G.hx - G.R * 0.8, G.hy - G.R * 1.2, G.R * 0.3, G.hx, G.hy, Math.max(W, H));
+    g.addColorStop(0, '#f2c9b4');
+    g.addColorStop(0.4, '#e3a990');
+    g.addColorStop(1, '#a8644f');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // 이주(오른쪽 위 불룩한 연골)
+    g = ctx.createRadialGradient(G.hx + G.R * 1.3, G.hy - G.R * 1.1, 4, G.hx + G.R * 1.3, G.hy - G.R * 1.1, G.R * 1.4);
+    g.addColorStop(0, 'rgba(255, 228, 214, 0.75)');
+    g.addColorStop(1, 'rgba(255, 228, 214, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(G.hx, G.hy);
+    ctx.rotate(CLOSEUP.holeTilt);
+    ctx.scale(1, CLOSEUP.holeSquash);
+    g = ctx.createRadialGradient(G.R * 0.15, G.R * 0.25, 0, 0, 0, G.R * 1.25);
+    g.addColorStop(0, '#080203');
+    g.addColorStop(0.3, '#2a0b0c');
+    g.addColorStop(0.62, '#8a3c38');
+    g.addColorStop(0.82, '#c77b68');
+    g.addColorStop(1, 'rgba(214, 150, 128, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, G.R * 1.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 귓구멍 기준 (각도, R배 반지름) → 화면 좌표
+  function cuPt(G, a, r) {
+    const x = Math.cos(a) * r * G.R, y = Math.sin(a) * r * G.R * CLOSEUP.holeSquash;
+    const ct = Math.cos(CLOSEUP.holeTilt), st = Math.sin(CLOSEUP.holeTilt);
+    return { x: G.hx + x * ct - y * st, y: G.hy + x * st + y * ct };
+  }
+  // 화면 좌표 → 귓구멍 기준 극좌표 (r 은 R 배수, 타원 보정)
+  function closeupPolar(G, x, y) {
+    const dx = x - G.hx, dy = y - G.hy;
+    const ct = Math.cos(-CLOSEUP.holeTilt), st = Math.sin(-CLOSEUP.holeTilt);
+    const lx = dx * ct - dy * st, ly = (dx * st + dy * ct) / CLOSEUP.holeSquash;
+    return { a: Math.atan2(ly, lx), r: Math.hypot(lx, ly) / G.R };
+  }
+  function cuIdx(a, n) { const T = Math.PI * 2; return (((a % T) + T) % T) / T * n; }
+  function cuSample(arr, a) { const n = arr.length, f = cuIdx(a, n), i = Math.floor(f) % n, t = f - Math.floor(f); return arr[i] * (1 - t) + arr[(i + 1) % n] * t; }
+  // 각도별 테두리(벽) 반지름, 가운데 틈 반지름, 말린 정도
+  function cuRim(a) { return cuSample(closeup.rimJag, a); }
+  function cuGap(a) {
+    const C = CLOSEUP, b = a - C.gapTilt;
+    const e = 1 / Math.sqrt((Math.cos(b) / C.gapRx) ** 2 + (Math.sin(b) / C.gapRy) ** 2);
+    return e * cuSample(closeup.gapJag, a);
+  }
+  function cuRoll(a) {
+    // 구역 가운데 사이를 부드럽게 이음
+    const n = closeup.roll.length, f = cuIdx(a, n) - 0.5;
+    const i = Math.floor(f), t = f - i;
+    const r0 = closeup.roll[(i % n + n) % n], r1 = closeup.roll[((i + 1) % n + n) % n];
+    return r0 * (1 - t) + r1 * t;
+  }
+  // 막 바깥 테두리 반지름 (말린 만큼 가운데로, 당기는 중이면 더 오므라듦)
+  function cuOuter(a) {
+    const g = cuGap(a), rim = cuRim(a);
+    const k = Math.min(1, cuRoll(a) * CLOSEUP.rollIn);
+    return Math.max(g + 0.07, rim - (rim - g) * k);
+  }
+
+  function drawWaxRing(G, alpha) {
+    const N = closeup.N;
+    const outer = [], gap = [], rim = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      outer.push(cuPt(G, a, cuOuter(a)));
+      gap.push(cuPt(G, a, cuGap(a)));
+      rim.push(cuPt(G, a, cuRim(a)));
+    }
+    const loop = pts => { pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); };
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // 1) 막이 말려 나간 자리: 분홍보랏빛 맨살 벽
+    ctx.beginPath(); loop(rim); loop(outer.slice().reverse());
+    let g = ctx.createRadialGradient(G.hx, G.hy, G.R * 0.25, G.hx, G.hy, G.R * 1.02);
+    g.addColorStop(0, 'rgba(105, 40, 70, 0.75)');
+    g.addColorStop(0.5, 'rgba(150, 72, 104, 0.55)');
+    g.addColorStop(0.85, 'rgba(190, 110, 130, 0.25)');
+    g.addColorStop(1, 'rgba(200, 130, 140, 0)');
+    ctx.fillStyle = g;
+    ctx.fill('evenodd');
+    // 촉촉한 맨살 광택
+    ctx.strokeStyle = 'rgba(255, 220, 230, 0.25)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = Math.floor(N * 0.55); i < Math.floor(N * 0.8); i++) { const a = (i / N) * Math.PI * 2; const p = cuPt(G, a, (cuOuter(a) + cuRim(a)) / 2); i === Math.floor(N * 0.55) ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); }
+    ctx.stroke();
+
+    // 2) 가운데 틈: 깊은 곳의 어두운 갈색 귀지
+    ctx.beginPath(); loop(gap);
+    g = ctx.createRadialGradient(G.hx, G.hy, 0, G.hx, G.hy, G.R * 0.5);
+    g.addColorStop(0, 'rgba(25, 12, 6, 0.85)');
+    g.addColorStop(1, 'rgba(70, 40, 18, 0.75)');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // 뜯겨 나간 올 자리: 틈까지 맨살 벽이 드러남
+    const nSeg = closeup.roll.length, offSeg = [], onSeg = [];
+    for (let i = 0; i < nSeg; i++) (closeup.gone[i] || cuStripBusy(i) ? offSeg : onSeg).push(i);
+    if (offSeg.length) {
+      ctx.save();
+      cuWedges(G, offSeg);
+      ctx.clip();
+      ctx.beginPath(); loop(outer); loop(gap.slice().reverse());
+      const bg = ctx.createRadialGradient(G.hx, G.hy, G.R * 0.15, G.hx, G.hy, G.R * 0.8);
+      bg.addColorStop(0, 'rgba(90, 30, 55, 0.6)');
+      bg.addColorStop(1, 'rgba(170, 95, 120, 0.3)');
+      ctx.fillStyle = bg;
+      ctx.fill('evenodd');
+      ctx.restore();
+    }
+    ctx.save();
+    cuWedges(G, onSeg);
+    ctx.clip();
+    // 3) 황금빛 반투명 막 (틈과 바깥 테두리 사이 고리)
+    ctx.beginPath(); loop(outer); loop(gap.slice().reverse());
+    g = ctx.createRadialGradient(G.hx, G.hy, G.R * 0.1, G.hx, G.hy, G.R * 1.0);
+    g.addColorStop(0, 'rgba(80, 48, 10, 0.92)');
+    g.addColorStop(0.35, 'rgba(140, 95, 22, 0.88)');
+    g.addColorStop(0.7, 'rgba(212, 166, 55, 0.8)');
+    g.addColorStop(1, 'rgba(242, 216, 128, 0.7)');
+    ctx.fillStyle = g;
+    ctx.fill('evenodd');
+    ctx.save();
+    ctx.clip('evenodd');
+    ctx.lineCap = 'round';
+    // 주름 (말릴수록 촘촘하고 진해짐)
+    closeup.folds.forEach(f => {
+      const ro = cuOuter(f.a), rg = cuGap(f.a), k = cuRoll(f.a);
+      const p0 = cuPt(G, f.a, rg + (ro - rg) * f.t0), p1 = cuPt(G, f.a + f.bend, rg + (ro - rg) * f.t1);
+      ctx.strokeStyle = 'rgba(110, 62, 8, ' + (0.3 + k * 0.35) + ')';
+      ctx.lineWidth = 2 + k * 1.5;
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 244, 190, ' + (0.35 + k * 0.2) + ')';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(p0.x - 1.5, p0.y - 1.5); ctx.lineTo(p1.x - 1.5, p1.y - 1.5); ctx.stroke();
+    });
+    // 번들거리는 광택
+    [[3.6, 4.3, 0.62, 0.5], [3.9, 4.6, 0.8, 0.35], [0.4, 0.9, 0.7, 0.25]].forEach(([a0, a1, t, al]) => {
+      ctx.strokeStyle = 'rgba(255, 250, 220, ' + al + ')';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let k = 0; k <= 10; k++) { const a = a0 + (a1 - a0) * k / 10, rg = cuGap(a); const p = cuPt(G, a, rg + (cuOuter(a) - rg) * t); k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+      ctx.stroke();
+    });
+    // 갈라진 금
+    closeup.cracks.forEach(a => {
+      const p0 = cuPt(G, a, cuGap(a)), p1 = cuPt(G, a + 0.05, cuOuter(a + 0.05));
+      ctx.strokeStyle = 'rgba(40, 20, 6, 0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+    });
+    // 하얀 각질 가루 / 어두운 얼룩 (말린 쪽으로 같이 몰림)
+    closeup.speck.forEach(q => {
+      const rg = cuGap(q.a), ro = cuOuter(q.a);
+      const p = cuPt(G, q.a, rg + (ro - rg) * q.t);
+      ctx.fillStyle = q.l > 0.4 ? 'rgba(255, 250, 225, 0.8)' : 'rgba(80, 45, 10, 0.45)';
+      ctx.beginPath(); ctx.arc(p.x, p.y, q.s, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+
+    // 4) 말린 테두리: 말릴수록 두껍게 둥글린 입술처럼 빛남
+    ctx.lineCap = 'round';
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2, k = cuRoll(a);
+      const p0 = outer[i], p1 = outer[(i + 1) % N];
+      ctx.strokeStyle = 'rgba(120, 75, 12, ' + (0.55 + k * 0.3) + ')';
+      ctx.lineWidth = 1.5 + k * 7;
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+    }
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2, k = cuRoll(a);
+      const p0 = outer[i], p1 = outer[(i + 1) % N];
+      ctx.strokeStyle = 'rgba(255, 236, 160, ' + (0.4 + k * 0.45) + ')';
+      ctx.lineWidth = 0.8 + k * 2.5;
+      ctx.beginPath(); ctx.moveTo(p0.x - k, p0.y - k * 1.5); ctx.lineTo(p1.x - k, p1.y - k * 1.5); ctx.stroke();
+    }
+    ctx.restore(); // 남은 올 클립 끝
+    // 틈 가장자리
+    ctx.beginPath(); loop(gap);
+    ctx.strokeStyle = 'rgba(255, 230, 150, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 띠(한 올) 구역 i 의 각도 범위
+  function cuSegRange(i) { const n = closeup.roll.length; return [(i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2]; }
+  // 지금 핀셋에 잡혀 있거나 들려 있는 띠
+  function cuStripBusy(i) { return (closeup.grip && closeup.grip.seg === i) || (closeup.held && closeup.held.seg === i); }
+  // 여러 구역의 부채꼴을 한 경로로 (클립용)
+  function cuWedges(G, idx) {
+    ctx.beginPath();
+    idx.forEach(i => {
+      const [a0, a1] = cuSegRange(i);
+      ctx.moveTo(G.hx, G.hy);
+      for (let k = 0; k <= 6; k++) { const p = cuPt(G, a0 + (a1 - a0) * k / 6, 1.5); ctx.lineTo(p.x, p.y); }
+      ctx.closePath();
+    });
+  }
+  // 띠 구역의 말린 입술(잡는 곳) 위치
+  function cuLip(G, i) { const [a0, a1] = cuSegRange(i), a = (a0 + a1) / 2; return cuPt(G, a, cuOuter(a)); }
+  function cuSegReady(i) { return !closeup.gone[i] && closeup.roll[i] >= CLOSEUP.rollDone; }
+
+  // 띠 하나 그리기. off = 핀셋이 끌고 간 거리, peel = 뿌리(틈 쪽)까지 떨어진 정도 (1이면 통째로 따라옴)
+  function drawWaxStrip(G, i, off, peel, alpha) {
+    const [a0, a1] = cuSegRange(i);
+    const K = 6, T = 4;
+    // 격자: 각도 k, 반지름 단계 t (0=틈, 1=말린 입술)
+    const grid = [];
+    for (let k = 0; k <= K; k++) {
+      const a = a0 + (a1 - a0) * k / K, rg = cuGap(a), ro = cuOuter(a);
+      const col = [];
+      for (let t = 0; t <= T; t++) {
+        const u = t / T, p = cuPt(G, a, rg + (ro - rg) * u);
+        const w0 = Math.pow(u, 1.3), w = w0 + (1 - w0) * peel;
+        // 끌려가며 가운데로 오므라듦 (띠처럼 가늘어짐)
+        col.push({ x: p.x + off.x * w, y: p.y + off.y * w });
+      }
+      grid.push(col);
+    }
+    // 오므라듦 반영: 각 행을 가운데 열 쪽으로 당김
+    for (let t = 0; t <= T; t++) {
+      const mid = grid[K / 2][t];
+      const s = Math.min(0.75, (Math.pow(t / T, 1.3) + peel) * 0.18 * Math.min(1, Math.hypot(off.x, off.y) / (G.R * 0.8)));
+      for (let k = 0; k <= K; k++) { const p = grid[k][t]; p.x += (mid.x - p.x) * s; p.y += (mid.y - p.y) * s; }
+    }
+    const path = () => {
+      ctx.beginPath();
+      for (let k = 0; k <= K; k++) { const p = grid[k][0]; k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+      for (let t = 1; t <= T; t++) { const p = grid[K][t]; ctx.lineTo(p.x, p.y); }
+      for (let k = K - 1; k >= 0; k--) { const p = grid[k][T]; ctx.lineTo(p.x, p.y); }
+      for (let t = T - 1; t >= 1; t--) { const p = grid[0][t]; ctx.lineTo(p.x, p.y); }
+      ctx.closePath();
+    };
+    const lifted = Math.min(1, Math.hypot(off.x, off.y) / (G.R * 0.4));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.save(); ctx.translate(3 + lifted * 5, 4 + lifted * 7); path(); ctx.fillStyle = 'rgba(30, 10, 5, ' + (0.2 + lifted * 0.15) + ')'; ctx.fill(); ctx.restore();
+    path();
+    const tip = grid[K / 2][T], root = grid[K / 2][0];
+    const g = ctx.createLinearGradient(root.x, root.y, tip.x, tip.y);
+    g.addColorStop(0, 'rgba(110, 70, 16, 0.9)');
+    g.addColorStop(0.5, 'rgba(205, 158, 50, 0.86)');
+    g.addColorStop(1, 'rgba(245, 222, 140, 0.82)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.lineCap = 'round';
+    // 길이 방향 결(올) + 하얀 각질 가루
+    for (let k = 1; k < K; k++) {
+      ctx.strokeStyle = k % 2 ? 'rgba(100, 58, 10, 0.4)' : 'rgba(255, 244, 190, 0.45)';
+      ctx.lineWidth = k % 2 ? 1.6 : 1;
+      ctx.beginPath();
+      for (let t = 0; t <= T; t++) { const p = grid[k][t]; t ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+      ctx.stroke();
+    }
+    for (let k = 0; k < K; k++) for (let t = 1; t < T; t++) {
+      if ((k * 7 + t * 3 + i) % 4) continue;
+      const p = grid[k][t], q = grid[k + 1][t];
+      ctx.fillStyle = 'rgba(255, 250, 228, 0.8)';
+      ctx.beginPath(); ctx.arc((p.x + q.x) / 2, (p.y + q.y) / 2, 1.3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    // 말린 입술 + 찢어진 옆선
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(120, 75, 12, 0.85)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let k = 0; k <= K; k++) { const p = grid[k][T]; k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 236, 160, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    path();
+    ctx.strokeStyle = 'rgba(255, 236, 170, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCloseup(rect) {
+    const G = closeupGeom(rect);
+    const now = performance.now();
+    const C = CLOSEUP;
+    ctx.save();
+    if (closeup.outT0) {
+      const k = Math.min(1, (now - closeup.outT0) / C.outMs);
+      const z = 1 + k * k * 3;
+      ctx.translate(G.hx, G.hy);
+      ctx.scale(z, z);
+      ctx.translate(-G.hx, -G.hy);
+    }
+    if (now < closeup.tearShake) ctx.translate((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4);
+    if (G.im) {
+      if (G.iw < rect.width - 1 || G.ih < rect.height - 1) ctx.drawImage(closeupBackdrop(rect, G.im), 0, 0, rect.width, rect.height);
+      ctx.drawImage(G.im, G.ix, G.iy, G.iw, G.ih);
+      // 사진 가장자리를 배경에 녹임
+      if (G.ix > 0) {
+        [[G.ix, G.ix + 40], [G.ix + G.iw, G.ix + G.iw - 40]].forEach(([x0, x1]) => {
+          const lg = ctx.createLinearGradient(x0, 0, x1, 0);
+          lg.addColorStop(0, 'rgba(20, 10, 10, 0.55)');
+          lg.addColorStop(1, 'rgba(20, 10, 10, 0)');
+          ctx.fillStyle = lg;
+          ctx.fillRect(Math.min(x0, x1), 0, 40, rect.height);
+        });
+      }
+    } else drawCloseupFallback(rect, G);
+
+    if (!closeup.gone.every(Boolean)) drawWaxRing(G, 1);
+
+    // 잡을 수 있는 띠: 말린 입술에 반짝 점
+    const g = closeup.grip;
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
+    for (let i = 0; i < closeup.roll.length; i++) {
+      if (!cuSegReady(i) || cuStripBusy(i)) continue;
+      const p = cuLip(G, i);
+      ctx.strokeStyle = 'rgba(0, 230, 118, ' + (0.4 + pulse * 0.45) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // 핀셋에 잡혀 찢겨 나오는 띠
+    if (g) drawWaxStrip(G, g.seg, { x: mouse.x - g.sx, y: mouse.y - g.sy }, g.peel, 1);
+    if (closeup.held) drawWaxStrip(G, closeup.held.seg, { x: mouse.x - closeup.held.sx, y: mouse.y - closeup.held.sy }, 1, 1);
+    // 떨어지는 띠 / 끊어진 조각
+    for (let k = closeup.falling.length - 1; k >= 0; k--) {
+      const f = closeup.falling[k];
+      f.vy += 0.35; f.ox += f.vx; f.oy += f.vy; f.alpha -= 0.012;
+      if (f.alpha <= 0 || f.oy > rect.height * 1.6) { closeup.falling.splice(k, 1); continue; }
+      drawWaxStrip(G, f.seg, { x: f.ox, y: f.oy }, f.peel, Math.max(0, f.alpha) * (f.part ? 0.8 : 1));
+    }
+
+    // 당기는 힘 게이지
+    if (g) {
+      const t = Math.min(1.2, g.tension);
+      const bw = 70, bx = mouse.x - bw / 2, by = mouse.y - 64;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.fillRect(bx - 2, by - 2, bw + 4, 10);
+      ctx.fillStyle = t < 0.7 ? '#00e676' : (t < 1 ? '#ffb300' : '#ff3d71');
+      ctx.fillRect(bx, by, bw * Math.min(1, t), 6);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(bx, by + 7, bw * g.peel, 2);
+    }
+    ctx.restore();
+
+    // 들어올 때 어둠이 걷힘 / 나갈 때 어두워짐
+    let dark = Math.max(0, 1 - (now - closeup.t0) / C.fadeInMs);
+    if (closeup.outT0) dark = Math.max(dark, Math.min(1, (now - closeup.outT0) / C.outMs) ** 2);
+    if (dark > 0) {
+      ctx.fillStyle = 'rgba(0, 0, 0, ' + dark + ')';
+      ctx.fillRect(0, 0, rect.width, rect.height);
+    }
+  }
+
+  // 손에 든 도구 (마사지 때와 같은 손 사진)
+  function drawCloseupHand(rect) {
+    if (!closeup || closeup.outT0 || mouse.x === undefined) return;
+    const L = heldToolLen(rect);
+    drawHeldTool(closeup.tool, mouse.x, mouse.y, mouse.isDown ? 0.96 : 1, HELD_ANGLE, 0, 0, L);
+  }
+
+  // 손가락 근처의 잡을 수 있는 띠
+  function cuReadyNear(G, x, y, mul) {
+    // 말린 입술 바깥(테두리 긁는 자리)에서는 집지 않음 → 옆 올을 긁다가 잘못 집히지 않게
+    const P = closeupPolar(G, x, y);
+    if (P.r > cuOuter(P.a) + 0.1) return -1;
+    let best = -1, bd = CLOSEUP.stripGrip * G.R * mul;
+    for (let i = 0; i < closeup.roll.length; i++) {
+      if (!cuSegReady(i) || cuStripBusy(i)) continue;
+      const p = cuLip(G, i), d = Math.hypot(p.x - x, p.y - y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  function closeupPointerDown() {
+    if (!closeup || closeup.outT0 || closeup.held) return;
+    const rect = canvas.getBoundingClientRect();
+    const G = closeupGeom(rect);
+    const i = cuReadyNear(G, mouse.x, mouse.y, 1);
+    if (i >= 0) {
+      closeup.tool = 'tweezers';
+      closeup.grip = { seg: i, sx: mouse.x, sy: mouse.y, px: mouse.x, py: mouse.y, speed: 0, tension: 0, peel: 0 };
+      window.asmrAudio.playPop(1.6);
+      window.asmrAudio.startPeelPull(1.2);
+      showFloatingFeedback('한 올 집었다! 천천히 당기세요 🤏', mouse.x, mouse.y - 30, '#00e676');
+    } else {
+      closeup.tool = 'cloud_knife';
+    }
+  }
+
+  function releaseCloseupGrip() {
+    if (!closeup.grip) return;
+    closeup.grip = null;
+    window.asmrAudio.stopPeelPull();
+  }
+
+  function updateCloseup(rect) {
+    if (!closeup) return;
+    const now = performance.now();
+    const C = CLOSEUP;
+    if (closeup.outT0) {
+      if (now - closeup.outT0 >= C.outMs) { closeup = null; enterProcedurePhase(); }
+      return;
+    }
+    const G = closeupGeom(rect);
+
+    // 뜯어낸 띠를 든 채 손을 떼면 떨어뜨림
+    if (closeup.held && !mouse.isDown) {
+      const h = closeup.held;
+      closeup.falling.push({ seg: h.seg, ox: mouse.x - h.sx, oy: mouse.y - h.sy, vx: (Math.random() - 0.5) * 3, vy: -2, alpha: 1, peel: 1 });
+      closeup.held = null;
+      closeup.tool = 'cloud_knife';
+      if (closeup.gone.every(Boolean) && !closeup.doneAt) {
+        closeup.doneAt = now;
+        score += C.doneScore;
+        updateScoreUI();
+        window.asmrAudio.playMissionDing();
+        showFloatingFeedback('귀지 막 완전 제거! +' + C.doneScore + ' ✨', rect.width / 2, rect.height * 0.3, '#ffe600');
+        showDialog('귓구멍이 반짝반짝 깨끗해졌어요! 이제 내시경으로 더 깊이 들어가 볼게요 🔦', 3000);
+      }
+    }
+    if (closeup.doneAt && now - closeup.doneAt > 2200) {
+      closeup.outT0 = now;
+      window.asmrAudio.playTransitionWhoosh();
+      return;
+    }
+
+    // 핀셋으로 한 올 당기는 중
+    const g = closeup.grip;
+    if (g) {
+      if (!mouse.isDown) { releaseCloseupGrip(); return; }
+      const fm = Math.hypot(mouse.x - g.px, mouse.y - g.py);
+      g.px = mouse.x; g.py = mouse.y;
+      g.speed = g.speed * 0.6 + fm * 0.4;
+      g.tension = g.speed / (C.tearSpeed * G.R);
+      g.peel = Math.min(1, Math.hypot(mouse.x - g.sx, mouse.y - g.sy) / (C.stripLen * G.R));
+      window.asmrAudio.setPeelTension(g.peel, g.speed);
+      if (g.tension > 1 && g.peel > C.tearAfter) {
+        // 휙 당겨서 중간에 툭 끊어짐: 끝 조각만 떨어지고 나머지는 다시 붙음
+        const seg = g.seg, peel = g.peel;
+        closeup.falling.push({ seg, ox: mouse.x - g.sx, oy: mouse.y - g.sy, vx: (Math.random() - 0.5) * 2, vy: 0, alpha: 0.9, peel: peel * 0.3, part: true });
+        releaseCloseupGrip();
+        closeup.roll[seg] = Math.max(0, closeup.roll[seg] - C.tearUnroll);
+        closeup.tearShake = now + 200;
+        tension = Math.min(100, tension + 6);
+        updateTensionUI();
+        window.asmrAudio.playPeelTear();
+        buzz(30);
+        showFloatingFeedback('툭! 올이 끊어졌어요 😣', mouse.x, mouse.y - 30, '#ff3d71');
+        showDialog('너무 휙 당기면 올이 중간에 끊어져요. 그 자리 테두리를 다시 긁어 말아 올린 뒤, 천천히 당겨 보세요.', 3200);
+        return;
+      }
+      if (g.peel >= 1) {
+        const seg = g.seg;
+        closeup.gone[seg] = true;
+        closeup.held = { seg, sx: g.sx, sy: g.sy };
+        releaseCloseupGrip();
+        window.asmrAudio.playPeelSnap();
+        buzz(18);
+        hitStopUntil = now + 90;
+        score += C.stripScore;
+        updateScoreUI();
+        const left = closeup.gone.filter(x => !x).length;
+        showFloatingFeedback('찌이익~ 한 올 쏙! +' + C.stripScore, mouse.x, mouse.y - 34, '#00e676');
+        if (left > 0 && Math.random() < 0.5) showDialog('귀지 막이 ' + left + '올 남았어요 ✨');
+      }
+      return;
+    }
+
+    // 도구 자동 전환: 잡을 수 있는 올 근처면 핀셋, 아니면 구름칼
+    if (!closeup.held && !mouse.isDown) closeup.tool = cuReadyNear(G, mouse.x, mouse.y, 1.6) >= 0 ? 'tweezers' : 'cloud_knife';
+
+    // 구름칼로 테두리 긁기 → 그 구역이 가운데로 말려 올라옴
+    if (mouse.isDown && !closeup.held && closeup.tool === 'cloud_knife') {
+      const moveDist = Math.hypot(mouse.x - mouse.prevX, mouse.y - mouse.prevY);
+      if (moveDist < 0.8) return;
+      const P = closeupPolar(G, mouse.x, mouse.y);
+      const ro = cuOuter(P.a);
+      if (P.r > ro - 0.2 && P.r < cuRim(P.a) + 0.3) {
+        const n = closeup.roll.length;
+        const i = Math.floor(cuIdx(P.a, n)) % n;
+        if (closeup.gone[i]) return;
+        const before = closeup.roll[i];
+        const add = moveDist * C.rollPerPx;
+        closeup.roll[i] = Math.min(1, closeup.roll[i] + add);
+        [(i + 1) % n, (i + n - 1) % n].forEach(j => { if (!closeup.gone[j]) closeup.roll[j] = Math.min(1, closeup.roll[j] + add * C.rollSpread); });
+        if (now - closeup.lastSound > 110) { window.asmrAudio.playCloudKnifeShave(); closeup.lastSound = now; }
+        if (Math.random() < 0.35) {
+          particles.push({
+            x: mouse.x + (Math.random() - 0.5) * 12, y: mouse.y + (Math.random() - 0.5) * 12,
+            vx: (Math.random() - 0.5) * 2, vy: 0.5 + Math.random() * 1.5,
+            size: 1 + Math.random() * 1.6, color: Math.random() < 0.5 ? 'rgba(240, 200, 110, 0.95)' : 'rgba(255, 248, 228, 0.95)', alpha: 0.95
+          });
+        }
+        if (before < C.rollDone && closeup.roll[i] >= C.rollDone) {
+          window.asmrAudio.playPop(1.2);
+          if (!closeup.readySaid) {
+            closeup.readySaid = true;
+            showDialog('테두리가 말려 올라왔어요! 반짝이는 곳을 핀셋으로 집고 천천히 당기면 한 올씩 찢어져 나와요 🤏', 3800);
+          }
+        }
+      } else if (P.r < ro - 0.25 && Math.random() < 0.02) {
+        showDialog('막 가운데를 긁으면 안 말려요. 벽과 닿은 테두리를 긁어 주세요 🪒');
+      }
+    }
+  }
+
   function gameLoop() {
     const rect = canvas.getBoundingClientRect();
 
@@ -5562,6 +6650,8 @@
 
       ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, transitionProgress * 1.2)})`;
       ctx.fillRect(0, 0, rect.width, rect.height);
+    } else if (gamePhase === 'closeup') {
+      if (closeup) drawCloseup(rect);
     } else {
       // 양파껍질이 쑥 빠지는 순간의 짧은 화면 흔들림
       const nowT = performance.now();
@@ -5575,6 +6665,7 @@
       drawBlackheads();
       drawCastPull('gap');
       drawWaxes();
+      drawOnionFlaps();
       drawCastPull('gauge');
       drawCastFlash(rect);
       if (shaking) ctx.restore();
@@ -5586,6 +6677,7 @@
     updateAndDrawParticles();
     drawLooseHairs();
     if (gamePhase === 'relax') drawRelaxHands(rect);
+    if (gamePhase === 'closeup') drawCloseupHand(rect);
     drawToolCursor();
 
     // 살점 구강 괴물 렌더링 & 상태 머신 업데이트
