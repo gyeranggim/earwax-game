@@ -844,7 +844,10 @@
     // 랜덤 진료에만 나오는 종류 (고정 스테이지에는 없음)
     layered_sheet: { name: '겹겹 시트 귀지', n: [1, 1], cost: 6, tool: 'pick', waxType: 'onion_peel', layers: 3 },
     stone:         { name: '귀지 결석',      n: [1, 2], cost: 3, tool: 'drops' },
-    eardrum_flake: { name: '고막 밀착 귀지', n: [1, 1], cost: 1, tool: 'tweezers' }
+    eardrum_flake: { name: '고막 밀착 귀지', n: [1, 1], cost: 1, tool: 'tweezers' },
+    jelly:         { name: '젤리 물귀지',    n: [1, 2], cost: 2, tool: 'pick' },
+    creeping_mold: { name: '번지는 곰팡이',  n: [1, 2], cost: 3, tool: 'swab' },
+    plug:          { name: '이물 품은 마개', n: [1, 1], cost: 4, tool: 'pick' }
   };
   // 보조 귀지: p = 나올 확률
   const RAND_FILLERS = {
@@ -856,10 +859,18 @@
   const RAND_HINT = {
     hairy_tangle: '✂️ 가위로 털을 자르고 🤏', onion_peel: '🥄 가장자리를 들어올려 🤏', fungi_spore: '🥢 면봉으로 닦고 💨',
     cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살',
-    layered_sheet: '🥄 겹마다 들어올려 🤏 한 겹씩', stone: '💧 연화제 1방울 → 🔔 소리굽쇠 진동 → 🤏'
+    layered_sheet: '🥄 겹마다 들어올려 🤏 한 겹씩', stone: '💧 연화제 1방울 → 🔔 소리굽쇠 진동 → 🤏',
+    jelly: '🥄 떠내서 💨 통째로 흡입 (🤏로 집으면 터져요)', creeping_mold: '🥢 번지기 전에 빨리 닦고 💨', plug: '🥄 균열을 내 열면 속에서… 🤏'
   };
   // 귀지 결석 견본 (고정 스테이지에 없는 종류)
   const STONE_TEMPLATE = { type: 'stone', x: 0.5, y: 0.5, size: 78, color: '#4a3220', hp: 1, maxHp: 1, softness: 0, crackHp: 0, weight: 1.6, detached: false };
+  const JELLY_TEMPLATE = { type: 'jelly', x: 0.5, y: 0.5, size: 50, color: '#8fd3c2', hp: 7, maxHp: 7, weight: 0.5, detached: false };
+  const PLUG_TEMPLATE = { type: 'plug', x: 0.5, y: 0.5, size: 74, color: '#5a3b24', hp: 16, maxHp: 16, weight: 1.1, detached: false };
+  const PLUG_TRINKET_WEIGHT = 0.4;
+  const TRINKETS = [
+    { e: '🧶', name: '솜 조각' }, { e: '🔮', name: '구슬' }, { e: '🪙', name: '동전' },
+    { e: '📎', name: '클립' }, { e: '🦷', name: '아기 이빨' }, { e: '🧷', name: '옷핀' }
+  ];
   let randomCount = 0;
 
   function generateRandomStage() {
@@ -886,6 +897,9 @@
         return o;
       }
       if (k === 'stone') return clone(STONE_TEMPLATE);
+      if (k === 'jelly') return clone(JELLY_TEMPLATE);
+      if (k === 'plug') return clone(PLUG_TEMPLATE);
+      if (k === 'creeping_mold') { const o = tpl('fungi_spore'); o.creep = true; o.size = Math.round(o.size * 0.8); return o; }
       return tpl(k);
     };
 
@@ -966,7 +980,7 @@
       depth: (14 + rnd() * 8).toFixed(1) + ' mm',
       maxMoves: Math.max(R.movesMin, Math.round(R.movesBase + R.movesPerCost * cost)),
       dropsAmmo: Math.max(2, (hasCast ? 2 : 0) + stoneCount + 1), // 대왕귀지 2방울 + 결석 1방울씩 + 여분 1
-      targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
+      targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0) + (w.type === 'plug' ? PLUG_TRINKET_WEIGHT : 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
       description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : ''),
       startTool: RAND_KINDS[chosen[0]].tool,
       waxes, blackheads
@@ -1031,6 +1045,9 @@
           layers: w.layers || 1,   // 겹겹 시트 귀지: 남은 겹 수
           layerTear: 1,            // 깊은 겹일수록 쉽게 찢어짐 (곱해지는 값)
           vibe: 0,                 // 귀지 결석: 소리굽쇠 진동으로 쌓인 균열 진행도 (0~1)
+          creep: !!w.creep,        // 번지는 곰팡이: 시간이 지나면 커지고 닦는 횟수가 늘어남
+          level: 0, wipes: 0, creepT: 0, baseSize: w.size * sizeK,
+          opened: false,           // 이물 품은 마개: 열렸는지
           sebumLength: w.sebumLength || 0, // 낭종 압출 진행도 (빠져 있으면 NaN 이 되어 영영 안 터졌음)
           popped: !!w.popped,
           liftProgress: 0,     // 귀이개로 가장자리를 들어올린 정도 (0~1)
@@ -1068,6 +1085,7 @@
           cw.x = cx + (w.x - 0.5) * (radius * 1.8);
           cw.y = cy + (w.y - 0.5) * (radius * 1.8);
           cw.size = w.size * sizeK;
+          if (cw.creep) { cw.baseSize = cw.size; cw.size *= 1 + MOLD_TUNING.growK * (cw.level || 0); }
         }
       });
       stage.blackheads.forEach((b, idx) => {
@@ -1779,6 +1797,14 @@
     if (type === 'fungi_spore') {
       return { mood: 'yuck', mult: 0.5, hearts: 0, bonus: 0, color: '#9bc53d',
         lines: ['으웩! 곰팡이 맛이야... 퉤퉤! 🤢', '윽, 쿰쿰해! 이건 상한 맛! 😖', '이거 먹으면 배탈 나겠다... 우웩! 🤮'] };
+    }
+    if (type === 'trinket') {
+      return { mood: 'meh', mult: 0.5, hearts: 0, bonus: 40, color: '#ffe600',
+        lines: ['어라? 이건 귀지가 아니잖아! 그래도 꿀꺽 😲', '딱딱해! 깜짝 선물이네? 😮', '귀 속에 이런 게… 신기한 맛이야! 🤔'] };
+    }
+    if (type === 'jelly' || type === 'jelly_drop') {
+      return { mood: 'love', mult: 1, hearts: 2, bonus: 20, color: '#7fe0c8',
+        lines: ['말랑말랑 젤리 귀지! 쫀득해~ 😋', '탱글탱글! 푸딩 같아! 🤤', '시원한 젤리 맛이야! 꿀꺽! 💦'] };
     }
     if (type === 'hairy_tangle' || type === 'eardrum_flake') {
       return { mood: 'meh', mult: 0.8, hearts: 0, bonus: 5, color: '#e9c46a',
@@ -5411,6 +5437,70 @@
         }
       }
       // [귀지 결석] 단단한 돌 같은 귀지: 연화제 → 소리굽쇠 진동으로 균열 → 뽑기
+      // 젤리 물귀지 / 터진 방울: 반투명 번들번들한 덩어리
+      else if (w.type === 'jelly' || w.type === 'jelly_drop') {
+        const wob = 1 + Math.sin(Date.now() / 260 + w.x * 0.05) * 0.03;
+        const g = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.05, 0, 0, r * 1.1);
+        g.addColorStop(0, 'rgba(215, 255, 245, 0.92)');
+        g.addColorStop(0.6, 'rgba(120, 205, 190, 0.8)');
+        g.addColorStop(1, 'rgba(70, 150, 150, 0.75)');
+        traceBlob(sh.pts, r * wob, r * 0.84 / wob);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(225, 255, 250, 0.85)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.28, -r * 0.3, r * 0.26, r * 0.12, -0.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.fill();
+        if (w.type === 'jelly' && w.detached) outlineWaxBlob(w, r, '#00e676', 2, 1, 0.84);
+      }
+      // 이물 품은 귀지 마개: 갈라질수록 균열이 커지고, 열리면 속이 보임
+      else if (w.type === 'plug') {
+        paintWaxBody(w, r, { base: w.color, wet: 0.25, dry: 0.6, sx: 1, sy: 0.88, grain: 1.4, sprite: 'wax_big', spriteScale: 1.1 });
+        const prog = w.opened ? 1 : 1 - Math.max(0, Math.min(1, w.hp / (w.maxHp || 1)));
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(15, 8, 3, 0.9)';
+        ctx.lineWidth = 1 + prog * 2.2;
+        sh.cracks.slice(0, 1 + Math.round(prog * 3)).forEach(line => {
+          ctx.beginPath();
+          line.forEach(([x, y], i) => (i ? ctx.lineTo(x * r * 0.9, y * r * 0.8) : ctx.moveTo(x * r * 0.9, y * r * 0.8)));
+          ctx.stroke();
+        });
+        if (w.opened) {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.42, r * 0.16, 0.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(25, 12, 5, 0.85)';
+          ctx.fill();
+          outlineWaxBlob(w, r, '#00e676', 2, 1, 0.88);
+        } else {
+          ctx.fillStyle = 'rgba(255, 233, 150, 0.95)';
+          ctx.strokeStyle = 'rgba(40, 20, 4, 0.9)';
+          ctx.lineWidth = 3;
+          ctx.font = 'bold ' + Math.round(r * 0.7) + 'px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.strokeText('❓', 0, 0);
+          ctx.fillText('❓', 0, 0);
+          ctx.textBaseline = 'alphabetic';
+        }
+      }
+      // 마개 속에서 나온 이물
+      else if (w.type === 'trinket') {
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 250, 235, 0.9)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#00e676';
+        ctx.stroke();
+        ctx.font = Math.round(r * 1.4) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(w.emoji || '❔', 0, 1);
+        ctx.textBaseline = 'alphabetic';
+      }
       else if (w.type === 'stone') {
         const vb = w.vibe || 0;
         if (w.vibing) ctx.translate((Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 2.6);
@@ -5703,6 +5793,18 @@
         ctx.textAlign = 'center';
         ctx.strokeText('🧅 ×' + w.layers, 0, -r * 0.62 - 8);
         ctx.fillText('🧅 ×' + w.layers, 0, -r * 0.62 - 8);
+      }
+      // 번지는 곰팡이: 단계 표시
+      if (w.creep && !w.detached) {
+        const need = 1 + (w.level || 0);
+        const tag = '🦠 ' + (w.wipes || 0) + '/' + need + (w.level >= MOLD_TUNING.maxLevel ? '' : ' ↗');
+        ctx.fillStyle = 'rgba(190, 235, 120, 0.95)';
+        ctx.strokeStyle = 'rgba(15, 25, 5, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.font = 'bold 12px "JetBrains Mono"';
+        ctx.textAlign = 'center';
+        ctx.strokeText(tag, 0, -r * 1.25 - 6);
+        ctx.fillText(tag, 0, -r * 1.25 - 6);
       }
 
       ctx.restore();
@@ -6056,6 +6158,69 @@
   // 귀지 결석: 연화제로 살짝 녹인 뒤 소리굽쇠를 꾹 대고 있으면 균열이 자라 갈라짐 (손을 떼면 서서히 식음)
   const STONE_TUNING = { softMin: 30, vibeMs: 2400, decayMs: 7000 };
   let lastStoneT = 0;
+
+  // 번지는 곰팡이: 가만히 두면 단계가 올라 커지고, 닦아야 하는 횟수(획)가 늘어남
+  const MOLD_TUNING = { growMs: 9000, maxLevel: 2, growK: 0.28 };
+  let lastMoldT = 0, swabStroke = 0;
+  function updateMolds(now) {
+    const dt = lastMoldT ? Math.min(100, now - lastMoldT) : 16;
+    lastMoldT = now;
+    const M = MOLD_TUNING;
+    currentWaxes.forEach(w => {
+      if (!w.creep || w.type !== 'fungi_spore' || w.isRemoved || w.detached) return;
+      if ((w.level || 0) < M.maxLevel) {
+        w.creepT = (w.creepT || 0) + dt;
+        if (w.creepT >= M.growMs) {
+          w.creepT = 0;
+          w.level = (w.level || 0) + 1;
+          showFloatingFeedback('🦠 곰팡이가 번졌어요! 더 닦아야 해요', w.x, w.y - w.size * 0.7, '#9bc53d');
+          buzz([30]);
+        }
+      }
+      const target = w.baseSize * (1 + M.growK * (w.level || 0));
+      w.size += (target - w.size) * 0.08;
+    });
+  }
+
+  // 새 조각(젤리 방울·이물)을 만들어 귀지 목록에 추가
+  function spawnPiece(from, over) {
+    const piece = Object.assign({}, from, { _shape: undefined, id: 'piece-' + Date.now() + '-' + Math.floor(Math.random() * 1e5),
+      isRemoved: false, extracted: false, detached: true, scale: 1.3, angle: 0 }, over);
+    currentWaxes.push(piece);
+    totalItemsCount++;
+    return piece;
+  }
+
+  // 젤리 물귀지를 핀셋으로 집으면 터져서 작은 방울로 흩어짐 (방울마다 따로 빨아들여야 함)
+  function burstJelly(w) {
+    const n = 3;
+    w.isRemoved = true;
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n + Math.random() * 0.8;
+      const d = w.size * 0.45 + Math.random() * 12;
+      spawnPiece(w, { type: 'jelly_drop', x: w.x + Math.cos(a) * d, y: w.y + Math.sin(a) * d, size: 17, hp: 0, maxHp: 0,
+        weight: Math.round((w.weight / n) * 100) / 100 });
+    }
+    window.asmrAudio.playPop(1.1);
+    peelBurst(w.x, w.y, 'rgba(150, 225, 205, 0.9)', 10, 4);
+    showFloatingFeedback('찍! 젤리가 터졌다 💦', w.x, w.y - 25, '#7fe0c8');
+    showDialog('젤리가 터져 방울로 흩어졌어요! 💨 흡입기로 방울마다 빨아들이세요 (다음엔 🥄로 떠서 통째로 흡입!)', 4200);
+    updateCleanProgress();
+  }
+
+  // 이물 품은 귀지 마개가 갈라지면 속에서 작은 물건이 나옴
+  function openPlug(w) {
+    const t = TRINKETS[Math.floor(Math.random() * TRINKETS.length)];
+    w.opened = true;
+    w.detached = true;
+    spawnPiece(w, { type: 'trinket', emoji: t.e, trinketName: t.name, x: w.x + w.size * 0.3, y: w.y - w.size * 0.25,
+      size: 30, hp: 0, maxHp: 0, weight: PLUG_TRINKET_WEIGHT });
+    window.asmrAudio.playPop(1.3);
+    peelBurst(w.x, w.y, 'rgba(90, 60, 30, 0.9)', 10, 4);
+    showFloatingFeedback(`쩍! 속에서 ${t.e} ${t.name}이(가) 나왔다!`, w.x, w.y - 35, '#ffe600');
+    showDialog(`귀지 마개 속에 ${t.e} ${t.name}이(가) 들어 있었어요! 🤏 마개와 이물을 각각 뽑아내세요`, 4200);
+    updateCleanProgress();
+  }
   function updateStones(now) {
     const dt = lastStoneT ? Math.min(100, now - lastStoneT) : 16;
     lastStoneT = now;
@@ -6314,6 +6479,7 @@
     const distFromCenter = Math.hypot(mouse.x - cx, mouse.y - cy);
 
     updateStones(now);
+    updateMolds(now);
 
     // 고막 밀착 케이스의 경우 고막(중앙) 과도 자극 시 통증
     if (distFromCenter < 25 && activeTool === 'pick') {
@@ -6420,9 +6586,11 @@
             }
 
             if (w.hp <= 0) {
+              if (w.type === 'plug') { openPlug(w); return; }
               w.detached = true;
               window.asmrAudio.playPop(1.2);
-              showFloatingFeedback('탈락! 떼어냄 👏', w.x, w.y - 20, '#00e676');
+              if (w.type === 'jelly') showFloatingFeedback('쑥! 젤리를 통째로 떴다 💨 흡입기로!', w.x, w.y - 20, '#7fe0c8');
+              else showFloatingFeedback('탈락! 떼어냄 👏', w.x, w.y - 20, '#00e676');
             }
           }
         });
@@ -6541,7 +6709,7 @@
       currentWaxes.forEach(w => {
         if (w.isRemoved) return;
         const dist = Math.hypot(mouse.x - w.x, mouse.y - w.y);
-        if ((w.type === 'crumb' || w.type === 'sebum' || (w.type === 'cyst' && w.popped) || (w.type === 'fungi_spore' && w.detached) || (w.detached && w.size <= 32)) && dist < 45) {
+        if ((w.type === 'crumb' || w.type === 'sebum' || (w.type === 'cyst' && w.popped) || (w.type === 'fungi_spore' && w.detached) || (w.type === 'jelly' && w.detached) || (w.detached && w.size <= 32 && w.type !== 'trinket')) && dist < 45) {
           if (!consumeMove()) return;
           w.isRemoved = true;
           addSpecimenToTray(w);
@@ -6573,8 +6741,22 @@
         // 곰팡이 포자 닦아내기
         currentWaxes.forEach(w => {
           if (w.type === 'fungi_spore' && !w.isRemoved) {
-            if (Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.9) {
-              w.detached = true;
+            if (Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.9 && !w.detached) {
+              if (w.creep) {
+                if (w.lastWipe !== swabStroke) {
+                  w.lastWipe = swabStroke;
+                  w.wipes = (w.wipes || 0) + 1;
+                  const need = 1 + (w.level || 0);
+                  if (w.wipes >= need) {
+                    w.detached = true;
+                    showFloatingFeedback('깨끗이 닦아냈다 ✨ 💨 흡입기로!', w.x, w.y - 25, '#00e676');
+                  } else {
+                    showFloatingFeedback(`🦠 번져서 아직 남았어요! (${w.wipes}/${need}) 다시 문질러요`, w.x, w.y - 25, '#9bc53d');
+                  }
+                }
+              } else {
+                w.detached = true;
+              }
             }
           }
         });
@@ -6691,6 +6873,7 @@
 
       if (gamePhase === 'closeup') { closeupPointerDown(); return; }
       if (gamePhase !== 'procedure') return;
+      swabStroke++;
 
       if (activeTool === 'tuning_fork') {
         window.asmrAudio.playVibrationNeedle();
@@ -6724,6 +6907,8 @@
               found = w;
               break;
             }
+
+            if (w.type === 'jelly' && w.detached) { burstJelly(w); break; }
 
             if (w.detached) {
               found = w;
