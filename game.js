@@ -4463,7 +4463,11 @@
         break;
       }
       case 'tuning_fork': {
-        // 손잡이 끝(작업점)이 (0,0), 두 갈래 진동 팔은 손잡이 위쪽(+y)
+        // 갈라진 두 날(진동하는 부분)이 귀 쪽 작업 끝(0,0), 줄기(손잡이)는 손 쪽(+y).
+        // 아래는 줄기가 위(0)에 있는 모양으로 그린 것을 위아래로 뒤집어 씀.
+        ctx.save();
+        ctx.translate(0, L);
+        ctx.scale(1, -1);
         stick(L, 0, L * 0.45, L * 0.045, steelGrad);
         ctx.beginPath();
         ctx.arc(0, 0, L * 0.035, 0, Math.PI * 2);
@@ -4478,6 +4482,7 @@
         ctx.quadraticCurveTo(L * 0.07, L * 0.45, L * 0.07, L * 0.55);
         ctx.lineTo(L * 0.07, L);
         ctx.stroke();
+        ctx.restore();
         break;
       }
     }
@@ -4485,7 +4490,7 @@
 
   // 도구를 쥐는 높이 (작업 끝에서 L 의 몇 배)
   const GUASHA_SIZE = 0.85; // 옥 괄사 돌 크기 (도구 길이 L 배수). 바꾸면 GRIP_AT·GRIP_DX 의 guasha 값도 같은 비율로
-  const GRIP_AT = { pick: 0.55, suction: 0.62, cloud_knife: 0.55, guasha: 0.41, foam_brush: 0.55, cotton: 0.55, feather: 0.8, tweezers: 0.5, tuning_fork: 0.3, ear_brush: 0.72 };
+  const GRIP_AT = { pick: 0.55, suction: 0.62, cloud_knife: 0.55, guasha: 0.41, foam_brush: 0.55, cotton: 0.55, feather: 0.8, tweezers: 0.5, tuning_fork: 0.76, ear_brush: 0.72 };
   // 말총 귀솔을 돌릴 때 보이는 다발 폭 (7단계로 묶어 캐시)
   function brushSpinV(tool) {
     if (tool === 'cloud_knife') return Math.round((0.25 + 0.75 * Math.abs(Math.cos(knifeSpin))) * 6) / 6;
