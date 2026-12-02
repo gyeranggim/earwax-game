@@ -761,6 +761,12 @@
   }
 
   const CENTER_TYPES = ['eardrum_flake', 'ear_cast'];
+  // 같은 종류라도 사진이 여러 장이면 귀지마다 무작위로 골라 씀 (파일이 없으면 기본 그림으로 대체됨)
+  const SPRITE_VARIANTS = { flake: ['wax_dry', 'wax_scroll_a', 'wax_scroll_b'], sticky: ['wax_sticky', 'wax_cotton'] };
+  function pickSprite(w) {
+    const v = SPRITE_VARIANTS[w.type];
+    return w.spriteKey || (v ? v[Math.floor(Math.random() * v.length)] : undefined);
+  }
   let stageSeed = 0;     // 이번 시작의 무작위 값 (귀 털·클로즈업 모양·귀지 질감이 바뀜)
 
   function tintColor(c, k) {
@@ -864,6 +870,9 @@
     sticky: { n: [1, 2], cost: 3, p: 0.3 }
   };
   const BH_COST = 2, STICKY_COST = 3;
+  // 배치 틀 확률과 모양: 성벽 = 귀벽 가까이 빙 둘러선 고리, 더미 = 몇 개가 서로 겹쳐 붙음
+  const FORMATION = { wall: 0.2, pile: 0.2, wallMax: 8, wallRad: 0.31, pileMax: 4, pileSep: 0.3 };
+  const FORM_HINT = { wall: ' 🏰 귀벽을 따라 빙 둘러 쌓여 있어요!', pile: ' 🧱 몇 개는 서로 겹쳐 붙어 있어요!', spread: '' };
   const RAND_HINT = {
     hairy_tangle: '✂️ 가위로 털을 자르고 🤏', onion_peel: '🥄 가장자리를 들어올려 🤏', fungi_spore: '🥢 면봉으로 닦고 💨',
     cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살',
@@ -943,6 +952,12 @@
       const n = pickN(spec.n);
       for (let i = 0; i < n; i++) items.push({ w: tpl(k), cost: spec.cost, core: false });
     });
+    // 성벽 틀이면 귀벽을 따라 쌓일 작은 귀지를 몇 개 더 얹음 (개수·소요 상한을 넘으면 아래에서 다시 줄어듦)
+    const wantWall = rnd() < FORMATION.wall;
+    if (wantWall) {
+      const m = 3 + Math.floor(rnd() * 3);
+      for (let i = 0; i < m; i++) { const k = rnd() < 0.5 ? 'flake' : 'crumb'; items.push({ w: tpl(k), cost: RAND_FILLERS[k].cost, core: false }); }
+    }
     const total = () => ({ n: items.length, cost: items.reduce((a, it) => a + it.cost, 0) });
     while (total().n > R.maxItems || total().cost > R.maxCost) {
       const removable = items.filter(it => !it.core);
@@ -957,23 +972,42 @@
     const rank = it => (CENTER_TYPES.includes(it.w.type) ? 0 : it.core ? 1 : 2);
     const order = items.slice().sort((a, b) => rank(a) - rank(b) || b.w.size - a.w.size);
     const out = [];
+    // 배치 틀: 흩어짐(기본) / 성벽(귀벽을 따라 빙 둘러쌈) / 더미(몇 개가 겹쳐 붙음)
+    const movable = shuffle(order.filter(it => !CENTER_TYPES.includes(it.w.type) && !it.bh && it.w.type !== 'twin_pair'));
+    let form = 'spread';
+    if (wantWall && movable.length >= 5) form = 'wall';
+    else if (!wantWall && rnd() < FORMATION.pile / (1 - FORMATION.wall) && movable.length >= 2) form = 'pile';
+    const grp = new Map();
+    if (form === 'wall') {
+      const ring = movable.slice(0, FORMATION.wallMax), a0 = rnd() * Math.PI * 2;
+      ring.forEach((it, k) => grp.set(it, { ang: a0 + (k * Math.PI * 2) / ring.length, rad: FORMATION.wallRad + rnd() * 0.03 }));
+    } else if (form === 'pile') {
+      const ax = 0.34 + rnd() * 0.32, ay = 0.34 + rnd() * 0.32;
+      movable.slice(0, FORMATION.pileMax).forEach(it => grp.set(it, { ax, ay, pile: true }));
+    }
+    const clampM = v => Math.max(margin, Math.min(1 - margin, v));
     order.forEach(it => {
       const o = it.w;
       const isCenter = CENTER_TYPES.includes(o.type);
+      const g = grp.get(it);
       let pos = null;
       for (const f of [R.fillerSep, 1.0, 0.85, 0.7]) {
         for (let t = 0; t < 250 && !pos; t++) {
+          const useGroup = g && t < 150;
           const cand = isCenter ? { x: 0.5 + (rnd() - 0.5) * 0.04, y: 0.5 + (rnd() - 0.5) * 0.04 }
+            : useGroup && g.pile ? { x: clampM(g.ax + (rnd() - 0.5) * 0.22), y: clampM(g.ay + (rnd() - 0.5) * 0.22) }
+            : useGroup ? { x: clampM(0.5 + Math.cos(g.ang) * g.rad + (rnd() - 0.5) * 0.03), y: clampM(0.5 + Math.sin(g.ang) * g.rad + (rnd() - 0.5) * 0.03) }
             : it.bh ? { x: margin + rnd() * (1 - 2 * margin), y: 0.5 + rnd() * (0.82 - 0.5) }
             : { x: margin + rnd() * (1 - 2 * margin), y: margin + rnd() * (1 - 2 * margin) };
-          if (placed.every(p => Math.hypot(cand.x - p.x, cand.y - p.y) >= f * V.sepRatio * (p.size + o.size) / V.sepRef)) pos = cand;
+          // 더미끼리는 겹쳐도 되고(간격 30%), 그 밖의 귀지와는 겹치지 않음
+          if (placed.every(p => Math.hypot(cand.x - p.x, cand.y - p.y) >= f * ((g && g.pile && p.pile) ? FORMATION.pileSep : 1) * V.sepRatio * (p.size + o.size) / V.sepRef)) pos = cand;
         }
         if (pos) break;
       }
       if (!pos) return;
       o.x = Math.round(pos.x * 1000) / 1000;
       o.y = Math.round(pos.y * 1000) / 1000;
-      placed.push({ x: o.x, y: o.y, size: o.size });
+      placed.push({ x: o.x, y: o.y, size: o.size, pile: !!(g && g.pile) });
       out.push(it);
     });
 
@@ -1014,7 +1048,7 @@
       maxMoves: Math.max(R.movesMin, Math.round(R.movesBase + R.movesPerCost * cost)),
       dropsAmmo: Math.max(2, (hasCast ? 2 : 0) + stoneCount + scabCount * 2 + 1), // 대왕귀지 2방울 + 결석 1방울씩 + 여분 1
       targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0) + (w.type === 'plug' ? PLUG_TRINKET_WEIGHT : 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
-      description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : ''),
+      description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : '') + FORM_HINT[form],
       startTool: RAND_KINDS[chosen[0]].tool,
       waxes, blackheads
     };
@@ -1081,6 +1115,7 @@
           creep: !!w.creep,        // 번지는 곰팡이: 시간이 지나면 커지고 닦는 횟수가 늘어남
           level: 0, wipes: 0, creepT: 0, baseSize: w.size * sizeK,
           opened: false,           // 이물 품은 마개: 열렸는지
+          spriteKey: pickSprite(w), // 사진 변주
           twinKey: w.twinKey,      // 쌍둥이 연결 귀지: 짝과 같은 값
           linked: !!w.twinKey,     // 가닥으로 아직 이어져 있는지
           strandLen: 0,
@@ -2329,6 +2364,10 @@
     wax_sticky: 'assets/processed/wax_sticky.png',
     wax_big: 'assets/processed/wax_big.png',
     wax_scab: 'assets/processed/wax_scab.png',
+    wax_scroll_a: 'assets/processed/wax_scroll_a.png',
+    wax_scroll_b: 'assets/processed/wax_scroll_b.png',
+    wax_cotton: 'assets/processed/wax_cotton.png',
+    wax_hair: 'assets/processed/wax_hair.png',
     canal_a: 'assets/processed/canal_wall_a.jpg',
     canal_b: 'assets/processed/canal_wall_b.jpg',
     ear: 'assets/processed/ear_outer.jpg',
@@ -5331,7 +5370,7 @@
 
       // 1. [베트남 이발소] 귓털 엉킴 귀지
       if (w.type === 'hairy_tangle') {
-        paintWaxBody(w, r * 0.82, { base: w.color, wet: 0.3, dry: 0.25, sx: 1, sy: 0.86, grain: 1.1, sprite: 'wax_wet', spriteScale: 1.3 });
+        paintWaxBody(w, r * 0.82, { base: w.color, wet: 0.3, dry: 0.25, sx: 1, sy: 0.86, grain: 1.1, sprite: 'wax_hair', spriteScale: 1.25 });
 
         if (!w.hairCut) {
           ctx.lineCap = 'round';
@@ -5852,13 +5891,13 @@
         let look;
         switch (w.type) {
           case 'flake':
-            look = { base: shade(w.color, 0.08), wet: 0.12, dry: 0.7, sx: 1, sy: 0.7, grain: 1.2, sprite: 'wax_dry', spriteScale: 1.15 };
+            look = { base: shade(w.color, 0.08), wet: 0.12, dry: 0.7, sx: 1, sy: 0.7, grain: 1.2, sprite: w.spriteKey || 'wax_dry', spriteScale: 1.15 };
             break;
           case 'crumb':
             look = { base: w.color, wet: 0.05, dry: 0.95, sx: 1, sy: 0.85, grain: 1.7, sprite: 'wax_dry', spriteScale: 1.05 };
             break;
           case 'sticky':
-            look = { base: w.color, wet: 0.95, dry: 0, sx: 1, sy: 0.8, grain: 0.8, sprite: 'wax_sticky', spriteScale: 1.25 };
+            look = { base: w.color, wet: 0.95, dry: 0, sx: 1, sy: 0.8, grain: 0.8, sprite: w.spriteKey || 'wax_sticky', spriteScale: 1.25 };
             break;
           case 'sebum':
             look = { base: w.color, wet: 0.85, dry: 0, sx: 1, sy: 0.82, grain: 0.7 };
