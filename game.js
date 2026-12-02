@@ -197,6 +197,12 @@
       gripRadius: 0.6, slackPx: 55, maxStretchPx: 50, minTension: 0.25, maxTension: 0.9, slipTension: 1.2,
       slipSpeed: 15, pullRate: 0.6, give: 0.3, creakMs: 300, slipPain: 10, slipKeep: 0.6,
       releaseFreezeMs: 70, releaseShakePx: 2, releaseShakeMs: 180, pop: 'snap', vol: 0.35, dust: 'rgba(140, 95, 40, 0.9)'
+    },
+    // 귀지 결석(돌): 소리굽쇠 진동으로 균열을 낸 뒤 뽑음. 묵직하게 빠짐
+    stone: {
+      gripRadius: 0.55, slackPx: 55, maxStretchPx: 50, minTension: 0.3, maxTension: 0.85, slipTension: 1.2,
+      slipSpeed: 15, pullRate: 0.45, give: 0.2, creakMs: 330, slipPain: 10, slipKeep: 0.6,
+      releaseFreezeMs: 120, releaseShakePx: 3, releaseShakeMs: 260, pop: 'cast', vol: 0.4, dust: 'rgba(80, 55, 30, 0.9)'
     }
   };
   let grippedCast = null;      // 핀셋으로 뽑는 중인 대왕귀지
@@ -835,6 +841,9 @@
     fungi_spore:   { name: '곰팡이 포자',    n: [1, 3], cost: 2, tool: 'swab' },
     cyst:          { name: '피지 낭종',      n: [1, 1], cost: 2, tool: 'extractor', bh: [1, 3] },
     ear_cast:      { name: '석고 대왕귀지',  n: [1, 1], cost: 7, tool: 'drops', sticky: [0, 2] },
+    // 랜덤 진료에만 나오는 종류 (고정 스테이지에는 없음)
+    layered_sheet: { name: '겹겹 시트 귀지', n: [1, 1], cost: 6, tool: 'pick', waxType: 'onion_peel', layers: 3 },
+    stone:         { name: '귀지 결석',      n: [1, 2], cost: 3, tool: 'drops' },
     eardrum_flake: { name: '고막 밀착 귀지', n: [1, 1], cost: 1, tool: 'tweezers' }
   };
   // 보조 귀지: p = 나올 확률
@@ -846,8 +855,11 @@
   const BH_COST = 2, STICKY_COST = 3;
   const RAND_HINT = {
     hairy_tangle: '✂️ 가위로 털을 자르고 🤏', onion_peel: '🥄 가장자리를 들어올려 🤏', fungi_spore: '🥢 면봉으로 닦고 💨',
-    cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살'
+    cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살',
+    layered_sheet: '🥄 겹마다 들어올려 🤏 한 겹씩', stone: '💧 연화제 1방울 → 🔔 소리굽쇠 진동 → 🤏'
   };
+  // 귀지 결석 견본 (고정 스테이지에 없는 종류)
+  const STONE_TEMPLATE = { type: 'stone', x: 0.5, y: 0.5, size: 78, color: '#4a3220', hp: 1, maxHp: 1, softness: 0, crackHp: 0, weight: 1.6, detached: false };
   let randomCount = 0;
 
   function generateRandomStage() {
@@ -864,21 +876,38 @@
       dd.blackheads.forEach(b => bhTpls.push(b));
     });
     const tpl = type => clone(tpls[type][Math.floor(rnd() * tpls[type].length)]);
+    // 종류 이름 → 실제 귀지 객체 (겹겹 시트는 양파껍질을 크게 + 겹 수, 결석은 전용 견본)
+    const makeWax = k => {
+      if (k === 'layered_sheet') {
+        const o = tpl('onion_peel');
+        o.layers = RAND_KINDS[k].layers;
+        o.size = Math.round(o.size * 1.15);
+        o.weight = Math.round(o.weight * o.layers * 0.7 * 100) / 100;
+        return o;
+      }
+      if (k === 'stone') return clone(STONE_TEMPLATE);
+      return tpl(k);
+    };
 
     // 1) 주 귀지 종류 고르기 (대왕귀지와 고막 밀착 귀지는 둘 다 가운데라 함께 나오지 않게)
     const K = pickN(R.mainKinds);
     const chosen = [];
+    let coreCost = 0;
     shuffle(Object.keys(RAND_KINDS)).forEach(k => {
       if (chosen.length >= K) return;
       if ((k === 'eardrum_flake' && chosen.includes('ear_cast')) || (k === 'ear_cast' && chosen.includes('eardrum_flake'))) return;
+      // 비싼 종류가 겹쳐 이동 횟수 상한을 넘기면 건너뜀 (최소 2종은 보장)
+      const kc = RAND_KINDS[k].cost + (RAND_KINDS[k].bh ? BH_COST : 0);
+      if (chosen.length >= 2 && coreCost + kc > R.maxCost) return;
       chosen.push(k);
+      coreCost += kc;
     });
 
     // 2) 항목 만들기. core = 줄이면 안 되는 것, 나머지는 상한을 넘으면 무작위로 뺌
     const items = [];   // { w, cost, core, bh }
     chosen.forEach(k => {
       const spec = RAND_KINDS[k], n = pickN(spec.n);
-      for (let i = 0; i < n; i++) items.push({ w: tpl(k), cost: spec.cost, core: i === 0 });
+      for (let i = 0; i < n; i++) items.push({ w: makeWax(k), cost: spec.cost, core: i === 0 });
       if (spec.bh) { const m = pickN(spec.bh); for (let i = 0; i < m; i++) items.push({ w: clone(bhTpls[Math.floor(rnd() * bhTpls.length)]), cost: BH_COST, core: i === 0, bh: true }); }
       if (spec.sticky) { const m = pickN(spec.sticky); for (let i = 0; i < m; i++) items.push({ w: tpl('sticky'), cost: STICKY_COST, core: false }); }
     });
@@ -926,6 +955,7 @@
     const blackheads = out.filter(it => it.bh).map(it => it.w);
     const cost = out.reduce((a, it) => a + it.cost, 0);
     const hasCast = waxes.some(w => w.type === 'ear_cast');
+    const stoneCount = waxes.filter(w => w.type === 'stone').length;
     const mainNames = chosen.map(k => RAND_KINDS[k].name);
     const shown = mainNames.length > 3 ? mainNames.slice(0, 3).join(' + ') + ' 외' : mainNames.join(' + ');
     randomCount++;
@@ -935,7 +965,7 @@
       patient: '#R' + String(randomCount).padStart(2, '0') + ' [랜덤] ' + shown,
       depth: (14 + rnd() * 8).toFixed(1) + ' mm',
       maxMoves: Math.max(R.movesMin, Math.round(R.movesBase + R.movesPerCost * cost)),
-      dropsAmmo: hasCast ? 3 : 2,
+      dropsAmmo: Math.max(2, (hasCast ? 2 : 0) + stoneCount + 1), // 대왕귀지 2방울 + 결석 1방울씩 + 여분 1
       targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
       description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : ''),
       startTool: RAND_KINDS[chosen[0]].tool,
@@ -998,6 +1028,9 @@
           isCracked: false,
           hairCut: w.hairCut !== undefined ? w.hairCut : true,
           peeled: !!w.peeled,
+          layers: w.layers || 1,   // 겹겹 시트 귀지: 남은 겹 수
+          layerTear: 1,            // 깊은 겹일수록 쉽게 찢어짐 (곱해지는 값)
+          vibe: 0,                 // 귀지 결석: 소리굽쇠 진동으로 쌓인 균열 진행도 (0~1)
           sebumLength: w.sebumLength || 0, // 낭종 압출 진행도 (빠져 있으면 NaN 이 되어 영영 안 터졌음)
           popped: !!w.popped,
           liftProgress: 0,     // 귀이개로 가장자리를 들어올린 정도 (0~1)
@@ -3053,7 +3086,7 @@
     const pulled = Math.hypot(mouse.x - w.pullStartX, mouse.y - w.pullStartY);
     const reach = w.pullBase + pulled / (T.peelLen * f.r);
     // 장력 = 당기는 속도가 찢어지는 기준에 얼마나 가까운지 (게이지·소리·붉은 경고)
-    const tension = peelSpeed / (T.tearSpeed * f.r);
+    const tension = peelSpeed / (T.tearSpeed * (w.layerTear || 1) * f.r); // 깊은 겹일수록 더 쉽게 찢어짐
     w.peelTension = tension;
     window.asmrAudio.setPeelTension(Math.min(1.3, 0.3 + tension), peelSpeed);
 
@@ -3136,6 +3169,32 @@
     hitStopUntil = t + T.releaseFreezeMs;
     shakeUntil = t + T.releaseShakeMs;
     shakeAmp = T.releaseShakePx;
+
+    // 겹겹 시트: 벗겨낸 한 겹은 새 조각이 되어 손에 들리고, 원래 귀지는 한 겹 줄어 다시 붙어 있음
+    if ((w.layers || 1) > 1) {
+      const per = (w.weight || 1) / w.layers;
+      const piece = Object.assign({}, w, {
+        id: 'layer-' + Date.now() + '-' + w.layers, layers: 1, weight: Math.round(per * 100) / 100,
+        peeled: true, detached: true, extracted: true, peelProgress: 1, peelTension: 0,
+        liftProgress: 0, liftTheta: null, lifted: false, layerTear: 1, scale: 1.3, x: mouse.x, y: mouse.y, isRemoved: false
+      });
+      delete piece._onionOutline; delete piece._onionTex;
+      currentWaxes.push(piece);
+      totalItemsCount++;
+      w.layers--;
+      w.weight = Math.round((w.weight - per) * 100) / 100;
+      w.layerTear = (w.layerTear || 1) * 0.88;
+      w.lifted = false; w.liftProgress = 0; w.liftTheta = null; w.peelProgress = 0; w.peelTension = 0;
+      w.size *= 0.95;
+      w.angle += (Math.random() - 0.5) * 0.25;
+      grippedWax = piece;
+      updateCleanProgress();
+      peelBurst(f.L.x, f.L.y, 'rgba(255, 250, 235, 0.95)', 10, 4);
+      showFloatingFeedback('쏙! 한 겹 벗겼다 🧅 (아래에 ' + w.layers + '겹 더)', mouse.x, mouse.y - 30, '#00e676');
+      showDialog('한 겹 벗겨졌어요! 몬스터 입에 넣고, 아래 겹도 같은 방법으로 벗기세요 (깊은 겹일수록 더 잘 찢어져요)');
+      return;
+    }
+
     peelScars.push({ x: w.x, y: w.y, size: w.size, angle: w.angle, born: t });
 
     w.peeled = true;
@@ -3220,11 +3279,11 @@
   // 수치는 위쪽 PEEL_TUNING.ear_cast 에서 조정
   // ============================================================
   // 핀셋으로 당겨서 뽑는 방식을 쓰는 귀지 종류와, 지금 잡을 수 있는 상태인지
-  const TUG_TYPES = ['ear_cast', 'flake', 'sticky', 'eardrum_flake', 'hairy_tangle'];
+  const TUG_TYPES = ['ear_cast', 'stone', 'flake', 'sticky', 'eardrum_flake', 'hairy_tangle'];
   function tugTuning(w) { return (w && PEEL_TUNING[w.type]) || PEEL_TUNING.ear_cast; }
   function tugGrippable(w) {
     if (w.isRemoved || w.extracted || !TUG_TYPES.includes(w.type)) return false;
-    if (w.type === 'ear_cast') return !!w.loose && !w.detached;      // 들뜬 대왕귀지
+    if (w.type === 'ear_cast' || w.type === 'stone') return !!w.loose && !w.detached; // 들뜬 대왕귀지·균열 난 결석
     if (w.type === 'eardrum_flake') return true;                     // 고막 밀착 조각은 바로 집을 수 있음
     return !!w.detached;                                             // 귀이개·가위로 떼어낸 뒤
   }
@@ -3337,12 +3396,10 @@
     const T = tugTuning(w);
     const big = w.type === 'ear_cast';
     endCastGrip(true);
+    if (T.pop === 'cast') window.asmrAudio.playCastPop(); else window.asmrAudio.playPeelSnap();
     if (big) {
-      window.asmrAudio.playCastPop();
       window.asmrAudio.setMuffle(false, 0.7);
       castMuffled = false;
-    } else {
-      window.asmrAudio.playPeelSnap();
     }
     buzz(big ? [70] : [25]);
     const t = performance.now();
@@ -5212,6 +5269,19 @@
       }
       // 2. [이비인후과] 양파껍질 원통형 각질 시트
       else if (w.type === 'onion_peel') {
+        // 겹겹 시트: 아래에 겹쳐 있는 시트를 비스듬히 뒤에 깔아 두께를 보여줌
+        if ((w.layers || 1) > 1 && !w.detached) {
+          for (let k = w.layers - 1; k >= 1; k--) {
+            ctx.save();
+            ctx.translate(k * 4, k * 5);
+            ctx.globalAlpha = 0.6;
+            paintOnionSheet(w, { shadow: false });
+            onionOutlinePath(w);
+            ctx.fillStyle = 'rgba(70, 40, 10, ' + (0.14 * k) + ')';
+            ctx.fill();
+            ctx.restore();
+          }
+        }
         // 박리 중이면 벗겨진 부분(모서리 쪽)은 잘라내고, 드러난 벽은 분홍빛으로
         let peelFrame = null;
         if (!w.detached && w.liftTheta !== null) peelFrame = onionLiftFrame(w).local;
@@ -5338,6 +5408,58 @@
             ctx.lineWidth = 2;
             ctx.stroke();
           }
+        }
+      }
+      // [귀지 결석] 단단한 돌 같은 귀지: 연화제 → 소리굽쇠 진동으로 균열 → 뽑기
+      else if (w.type === 'stone') {
+        const vb = w.vibe || 0;
+        if (w.vibing) ctx.translate((Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 2.6);
+        paintWaxBody(w, r * 0.9, { base: '#4a3220', wet: 0.08, dry: 1, sx: 0.95, sy: 0.9, grain: 1.7, sprite: 'wax_big', spriteScale: 1.2 });
+        outlineWaxBlob(w, r * 0.9, 'rgba(18, 9, 3, 0.9)', 2, 1, 0.9);
+        // 균열: 진동으로 쌓인 만큼 길어짐
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const seeds = [0.3, 1.5, 2.6, 3.7, 4.8, 5.7];
+        seeds.forEach((a0, i) => {
+          const len = Math.max(0, Math.min(1, vb * 1.25 - i * 0.1));
+          if (len <= 0) return;
+          ctx.beginPath();
+          let px = Math.cos(a0) * r * 0.08, py = Math.sin(a0) * r * 0.08;
+          ctx.moveTo(px, py);
+          for (let k = 1; k <= 5; k++) {
+            const t = k / 5;
+            if (t > len) break;
+            const a = a0 + (k % 2 ? 0.28 : -0.26);
+            px = Math.cos(a) * r * 0.8 * t;
+            py = Math.sin(a) * r * 0.75 * t;
+            ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = 'rgba(12, 5, 1, 0.92)';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 238, 205, 0.7)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        });
+        if (w.loose) {
+          outlineWaxBlob(w, r * 0.9, '#00e676', 2, 1, 0.9);
+        } else {
+          // 연화 정도 / 진동 정도 표시 (화면 좌표로)
+          ctx.restore();
+          ctx.save();
+          ctx.translate(w.x, w.y - r - 20);
+          const soft = w.softness || 0;
+          const ready = soft >= STONE_TUNING.softMin;
+          ctx.fillStyle = 'rgba(0,0,0,0.75)';
+          ctx.fillRect(-45, -8, 90, 16);
+          ctx.fillStyle = ready ? '#ffb347' : '#00d2ff';
+          ctx.fillRect(-43, -6, 86 * (ready ? vb : Math.min(1, soft / STONE_TUNING.softMin)), 12);
+          ctx.fillStyle = '#fff';
+          ctx.font = '10px "JetBrains Mono"';
+          ctx.textAlign = 'center';
+          ctx.fillText(ready ? `🔔 진동 ${Math.round(vb * 100)}%` : `💧 연화 ${Math.round(soft)}%`, 0, 2);
+          ctx.restore();
+          return;
         }
       }
       // 3. [충격 이비인후과] 귓구멍 모형 원통형 주형 대왕귀지
@@ -5570,6 +5692,17 @@
         if (w.detached && !(look.sprite && IMG[look.sprite])) {
           outlineWaxBlob(w, r, '#00e676', 2, 1, look.sy);
         }
+      }
+
+      // 겹겹 시트: 남은 겹 수 표시
+      if (w.type === 'onion_peel' && (w.layers || 1) > 1 && !w.detached) {
+        ctx.fillStyle = 'rgba(255, 233, 150, 0.95)';
+        ctx.strokeStyle = 'rgba(40, 20, 4, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.font = 'bold 12px "JetBrains Mono"';
+        ctx.textAlign = 'center';
+        ctx.strokeText('🧅 ×' + w.layers, 0, -r * 0.62 - 8);
+        ctx.fillText('🧅 ×' + w.layers, 0, -r * 0.62 - 8);
       }
 
       ctx.restore();
@@ -5920,6 +6053,44 @@
   }
 
   // --- 도구 물리 상호작용 루프 ---
+  // 귀지 결석: 연화제로 살짝 녹인 뒤 소리굽쇠를 꾹 대고 있으면 균열이 자라 갈라짐 (손을 떼면 서서히 식음)
+  const STONE_TUNING = { softMin: 30, vibeMs: 2400, decayMs: 7000 };
+  let lastStoneT = 0;
+  function updateStones(now) {
+    const dt = lastStoneT ? Math.min(100, now - lastStoneT) : 16;
+    lastStoneT = now;
+    const S = STONE_TUNING;
+    currentWaxes.forEach(w => {
+      if (w.type !== 'stone' || w.isRemoved || w.detached) return;
+      w.vibing = false;
+      if (w.loose) return;
+      const on = activeTool === 'tuning_fork' && mouse.isDown && Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.9;
+      if (on) {
+        if ((w.softness || 0) < S.softMin) {
+          if (now - (w.hintAt || 0) > 2600) { w.hintAt = now; showDialog('아직 너무 단단해서 진동이 안 먹혀요! 💧 연화제를 먼저 1방울 떨어뜨려 주세요'); }
+          return;
+        }
+        if (!w.vibeMoved) { if (!consumeMove()) return; w.vibeMoved = true; }
+        w.vibing = true;
+        w.vibe = Math.min(1, (w.vibe || 0) + dt / S.vibeMs);
+        if (now - (w.crackAt || 0) > 420) { w.crackAt = now; window.asmrAudio.playCrack(); }
+        if (Math.random() < 0.5) peelBurst(w.x + (Math.random() - 0.5) * w.size * 0.6, w.y + (Math.random() - 0.5) * w.size * 0.6, 'rgba(90, 60, 30, 0.9)', 1, 2);
+        if (w.vibe >= 1) {
+          w.loose = true;
+          w.castProgress = 0;
+          w.homeX = w.x;
+          w.homeY = w.y;
+          const t = performance.now();
+          shakeUntil = t + 260; shakeAmp = 3;
+          buzz([40, 30, 40]);
+          showFloatingFeedback('쩍! 균열이 갈라졌다 🪨 핀셋으로 잡고 천천히 뽑으세요', w.x, w.y - 40, '#00e676');
+        }
+      } else if ((w.vibe || 0) > 0) {
+        w.vibe = Math.max(0, w.vibe - dt / S.decayMs);
+      }
+    });
+  }
+
   function handleToolInteraction() {
     const now = Date.now();
     const rect = canvas.getBoundingClientRect();
@@ -6142,6 +6313,8 @@
     const canalRadius = Math.min(cx, cy) * 0.82;
     const distFromCenter = Math.hypot(mouse.x - cx, mouse.y - cy);
 
+    updateStones(now);
+
     // 고막 밀착 케이스의 경우 고막(중앙) 과도 자극 시 통증
     if (distFromCenter < 25 && activeTool === 'pick') {
       pain = Math.min(100, pain + 0.8);
@@ -6188,6 +6361,14 @@
       if (moveDist > 1.2) {
         currentWaxes.forEach(w => {
           if (w.isRemoved || w.detached) return;
+
+          if (w.type === 'stone') {
+            if (Math.hypot(mouse.x - w.x, mouse.y - w.y) < w.size * 0.85 && now - (w.hintAt || 0) > 2600) {
+              w.hintAt = now;
+              showDialog('돌처럼 단단해서 귀이개로는 안 긁혀요! 💧 연화제 1방울 → 🔔 소리굽쇠로 진동을 주세요');
+            }
+            return;
+          }
 
           const dist = Math.hypot(mouse.x - w.x, mouse.y - w.y);
           if (dist < w.size * 0.85) {
@@ -6593,7 +6774,7 @@
               w.softness = Math.min(100, w.softness + 35);
               window.asmrAudio.playFizz();
               showFloatingFeedback(`연화 중.. 뽀글뽀글 ${Math.round(w.softness)}% (남은약: ${remainingDropsAmmo}방울)`, w.x, w.y - 20, '#00d2ff');
-              if (w.softness >= 100 && w.type !== 'ear_cast') {
+              if (w.softness >= 100 && w.type !== 'ear_cast' && w.type !== 'stone') {
                 w.detached = true;
                 showFloatingFeedback('연화 완료! 핀셋으로 뽑으세요', w.x, w.y - 35, '#00e676');
               }
