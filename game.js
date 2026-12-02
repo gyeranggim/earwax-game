@@ -6098,6 +6098,8 @@
     tearSpeed: 0.08,     // 이 속도(R배/프레임)보다 휙 당기면 올이 끊어짐
     tearAfter: 0.15,     // 이만큼 당긴 뒤부터 끊어짐 판정
     tearUnroll: 0.3,     // 끊어지면 그 구역이 이만큼 다시 펴짐 (다시 긁어야 함)
+    curlWidth: 0.075,    // 완전히 말렸을 때 말린 가장자리(롤)의 두께 (R배)
+    gripBand: 0.17,      // 말린 가장자리에서 이만큼(R배) 안쪽/바깥쪽까지 핀셋으로 집힘 (손가락이 굵으니 넉넉하게)
     stripScore: 40,      // 막 전체를 뺄 때, 남아 있던 올 하나당 점수
     pullFollowMin: 0.3,  // 집은 직후 막이 손을 따라오는 비율 (작을수록 처음엔 뻑뻑하다가, 다 당기면 1이 되어 쑥 따라옴)
     crumbsOnRemove: 4,   // 막이 통째로 빠진 뒤 벽에 남는 가루 수 (흡입기로 빨아들임)
@@ -6346,22 +6348,29 @@
     });
     ctx.restore();
 
-    // 4) 말린 테두리: 말릴수록 두껍게 둥글린 입술처럼 빛남
-    ctx.lineCap = 'round';
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * Math.PI * 2, k = cuRoll(a);
-      const p0 = outer[i], p1 = outer[(i + 1) % N];
-      ctx.strokeStyle = 'rgba(120, 75, 12, ' + (0.55 + k * 0.3) + ')';
-      ctx.lineWidth = 1.5 + k * 7;
-      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-    }
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * Math.PI * 2, k = cuRoll(a);
-      const p0 = outer[i], p1 = outer[(i + 1) % N];
-      ctx.strokeStyle = 'rgba(255, 236, 160, ' + (0.4 + k * 0.45) + ')';
-      ctx.lineWidth = 0.8 + k * 2.5;
-      ctx.beginPath(); ctx.moveTo(p0.x - k, p0.y - k * 1.5); ctx.lineTo(p1.x - k, p1.y - k * 1.5); ctx.stroke();
-    }
+    // 4) 말린 테두리: 말릴수록 가장자리가 안쪽으로 돌돌 말려 올라온 두루마리처럼 두툼해짐
+    //    (조각조각 겹쳐 그리면 구슬처럼 끊겨 보이므로, 폭이 변하는 하나의 띠로 채움)
+    const lipW = k => G.R * (0.008 + Math.pow(k, 0.8) * CLOSEUP.curlWidth);
+    const nrm = (p) => { const dx = p.x - G.hx, dy = p.y - G.hy, l = Math.hypot(dx, dy) || 1; return { x: dx / l, y: dy / l }; };
+    // wf(k,w): 띠 폭 / sf(k,w): 바깥(+)·안쪽(-)으로 밀어내는 정도 / (dx,dy): 고정 이동
+    const band = (wf, sf, dx, dy, color) => {
+      const Lp = [], Rp = [];
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2, k = cuRoll(a), w = lipW(k), n = nrm(outer[i]);
+        const half = wf(k, w) / 2, sh = sf(k, w);
+        const cx = outer[i].x + n.x * sh + dx, cy = outer[i].y + n.y * sh + dy;
+        Lp.push({ x: cx + n.x * half, y: cy + n.y * half });
+        Rp.push({ x: cx - n.x * half, y: cy - n.y * half });
+      }
+      ctx.beginPath(); loop(Lp); loop(Rp.slice().reverse());
+      ctx.fillStyle = color;
+      ctx.fill('evenodd');
+    };
+    band((k, w) => w * 1.25, (k, w) => w * 0.75, 1.5, 2.5, 'rgba(45, 18, 8, 0.28)');           // 벽에 드리운 그림자
+    band((k, w) => w,        () => 0,            0, 0,   'rgb(112, 68, 12)');                   // 어두운 바깥 가장자리
+    band((k, w) => w * 0.78, (k, w) => -w * 0.04, 0, 0,  'rgb(198, 144, 40)');                  // 황금빛 몸통
+    band((k, w) => w * 0.4,  (k, w) => -w * 0.14, -0.5, 0, 'rgba(255, 236, 156, 0.92)');         // 말려 올라온 윗면 하이라이트
+    band((k, w) => Math.max(1, w * 0.1), (k, w) => -w * 0.34, 0, 0, 'rgba(84, 48, 6, 0.65)');   // 안쪽으로 말려 들어가는 골
     ctx.restore(); // 남은 올 클립 끝
     // 틈 가장자리
     ctx.beginPath(); loop(gap);
@@ -6537,18 +6546,24 @@
 
     if (!closeup.gone.every(Boolean)) drawWaxRing(G, 1);
 
-    // 잡을 수 있는 띠: 말린 입술에 반짝 점
+    // 잡을 수 있게 말려 올라온 가장자리: 롤 전체가 은은하게 반짝임 (핀셋을 골랐을 땐 더 또렷하게)
     const g = closeup.grip;
-    const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.006);
     const canGrab = cuWholeReady();
-    for (let i = 0; i < closeup.roll.length; i++) {
-      if (!canGrab || !cuSegReady(i) || closeup.grip || closeup.held) continue;
-      const p = cuLip(G, i);
-      ctx.strokeStyle = 'rgba(0, 230, 118, ' + (0.4 + pulse * 0.45) + ')';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 5 + pulse * 3, 0, Math.PI * 2);
-      ctx.stroke();
+    if (canGrab && !closeup.grip && !closeup.held) {
+      const strong = closeup.tool === 'tweezers';
+      ctx.lineCap = 'butt';   // 이음새가 겹쳐 뭉치지 않도록
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < closeup.roll.length; i++) {
+        if (!cuSegReady(i)) continue;
+        const [a0, a1] = cuSegRange(i);
+        const w = G.R * (0.008 + Math.pow(closeup.roll[i], 0.8) * C.curlWidth);
+        ctx.beginPath();
+        for (let k = 0; k <= 8; k++) { const a = a0 + (a1 - a0) * k / 8, p = cuPt(G, a, cuOuter(a)); k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+        ctx.strokeStyle = 'rgba(255, 244, 170, ' + ((strong ? 0.12 : 0.06) + pulse * (strong ? 0.2 : 0.09)) + ')';
+        ctx.lineWidth = w * 1.6 + 3 + pulse * 2;
+        ctx.stroke();
+      }
     }
     // 핀셋에 잡혀 딸려 나오는 막 전체 / 통째로 빠져 손에 든 막
     if (g && g.peel > 0.06) {
@@ -6605,19 +6620,16 @@
     drawHeldTool(closeup.tool, mouse.x, mouse.y, mouse.isDown ? 0.96 : 1, HELD_ANGLE, 0, 0, L);
   }
 
-  // 손가락 근처의 잡을 수 있는 띠
+  // 핀셋 끝이 '충분히 말려 올라온 가장자리' 위에 있는가: 있으면 그 구역 번호, 없으면 -1
+  // (말린 가장자리를 따라 어디든 집을 수 있음)
   function cuReadyNear(G, x, y, mul) {
     if (!cuWholeReady()) return -1;
-    // 말린 입술 바깥(테두리 긁는 자리)에서는 집지 않음 → 옆 올을 긁다가 잘못 집히지 않게
     const P = closeupPolar(G, x, y);
-    if (P.r > cuOuter(P.a) + 0.1) return -1;
-    let best = -1, bd = CLOSEUP.stripGrip * G.R * mul;
-    for (let i = 0; i < closeup.roll.length; i++) {
-      if (!cuSegReady(i) || cuStripBusy(i)) continue;
-      const p = cuLip(G, i), d = Math.hypot(p.x - x, p.y - y);
-      if (d < bd) { bd = d; best = i; }
-    }
-    return best;
+    const n = closeup.roll.length;
+    const i = Math.floor(cuIdx(P.a, n)) % n;
+    if (!cuSegReady(i)) return -1;
+    const ro = cuOuter(P.a), band = CLOSEUP.gripBand * mul;
+    return (P.r >= ro - band && P.r <= ro + band * 0.75) ? i : -1;
   }
 
   function closeupPointerDown() {
@@ -6628,7 +6640,7 @@
     const i = cuReadyNear(G, mouse.x, mouse.y, 1);
     if (i < 0 && !closeup.gone.every(Boolean)) {
       if (!cuWholeReady()) showDialog('아직 덜 말렸어요! 🥄 귀이개로 테두리를 더 긁어 들어올린 뒤 집어 보세요');
-      else showDialog('반짝이는 들어올린 곳을 정확히 집어야 해요 🤏');
+      else showDialog('말려 올라온 가장자리를 집어야 해요 🤏 반짝이는 두툼한 부분을 노려보세요');
     }
     if (i >= 0) {
       closeup.grip = { seg: i, sx: mouse.x, sy: mouse.y, px: mouse.x, py: mouse.y, speed: 0, tension: 0, peel: 0 };
@@ -6765,7 +6777,7 @@
           window.asmrAudio.playPop(1.2);
           if (!closeup.readySaid && cuWholeReady()) {
             closeup.readySaid = true;
-            showDialog('테두리가 들어올려졌어요! 오른쪽에서 🤏 핀셋을 고르고, 반짝이는 곳을 집어 천천히 당기면 통째로 쑥 빠져요', 4200);
+            showDialog('가장자리가 말려 올라왔어요! 오른쪽에서 🤏 핀셋을 고르고, 말린 부분을 집어 천천히 당기면 통째로 쑥 빠져요', 4200);
           }
         }
       } else if (P.r < ro - 0.25 && Math.random() < 0.02) {
