@@ -90,6 +90,7 @@
   // 모달 엘리먼트
   const modalStart = document.getElementById('modal-start');
   const btnGameStart = document.getElementById('btn-game-start');
+  const btnRandomStart = document.getElementById('btn-random-start');
   const modalClear = document.getElementById('modal-clear');
   const btnNextStage = document.getElementById('btn-next-stage');
   const btnReplayStage = document.getElementById('btn-replay-stage');
@@ -783,8 +784,143 @@
     return st;
   }
 
+  // ============================================================
+  // A2. 랜덤 진료: 기존 7종 귀지를 2~4종씩 무작위로 조합해 새 환자를 만듦
+  //     (고정 7개 스테이지는 그대로 두고, 별도 진입점으로 추가)
+  //     이동 횟수는 귀지 종류별 '예상 소요 횟수(cost)'를 더해 계산 — 수치는 RANDOM_TUNING / RAND_KINDS 에서 조정
+  // ============================================================
+  const CAMPAIGN_COUNT = STAGE_DEFS.length;     // 고정 스테이지 수
+  const RANDOM_INDEX = CAMPAIGN_COUNT;          // 랜덤 진료가 쓰는 자리
+  const RANDOM_TUNING = {
+    mainKinds: [2, 4],     // 주 귀지 종류 수
+    maxItems: 9,           // 한 판의 귀지(블랙헤드 포함) 최대 개수
+    maxCost: 20,           // 예상 소요 횟수 합 상한
+    movesBase: 10,         // 이동 횟수 = 기본 + 소요 합 × 배수
+    movesPerCost: 1.6,
+    movesMin: 18,          // 이동 횟수 하한 (고정 스테이지의 최솟값과 같게)
+    fillerSep: 1.2         // 처음 배치할 때 귀지 사이 간격 여유 (A1 의 흔들림이 겹치지 않게)
+  };
+  // 주 귀지: n = 개수 범위, cost = 1개당 예상 소요 횟수(도구 사용 횟수), bh = 딸린 블랙헤드, sticky = 딸린 끈적 귀지
+  const RAND_KINDS = {
+    hairy_tangle:  { name: '귓털 엉킴',      n: [1, 3], cost: 2, tool: 'scissors' },
+    onion_peel:    { name: '양파껍질 각질',  n: [1, 2], cost: 2, tool: 'pick' },
+    fungi_spore:   { name: '곰팡이 포자',    n: [1, 3], cost: 2, tool: 'swab' },
+    cyst:          { name: '피지 낭종',      n: [1, 1], cost: 2, tool: 'extractor', bh: [1, 3] },
+    ear_cast:      { name: '석고 대왕귀지',  n: [1, 1], cost: 7, tool: 'drops', sticky: [0, 2] },
+    eardrum_flake: { name: '고막 밀착 귀지', n: [1, 1], cost: 1, tool: 'tweezers' }
+  };
+  // 보조 귀지: p = 나올 확률
+  const RAND_FILLERS = {
+    flake:  { n: [1, 2], cost: 2, p: 0.55 },
+    crumb:  { n: [1, 3], cost: 1, p: 0.6 },
+    sticky: { n: [1, 2], cost: 3, p: 0.3 }
+  };
+  const BH_COST = 2, STICKY_COST = 3;
+  const RAND_HINT = {
+    hairy_tangle: '✂️ 가위로 털을 자르고 🤏', onion_peel: '🥄 가장자리를 들어올려 🤏', fungi_spore: '🥢 면봉으로 닦고 💨',
+    cyst: '🔘 압출기로 짜고 💨', ear_cast: '💧 연화제로 녹여 🥄 틈을 내고 🤏 통째로', eardrum_flake: '🤏 아주 살살'
+  };
+  let randomCount = 0;
+
+  function generateRandomStage() {
+    const R = RANDOM_TUNING;
+    const rnd = Math.random;
+    const pickN = ([a, b]) => a + Math.floor(rnd() * (b - a + 1));
+    const shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const clone = o => JSON.parse(JSON.stringify(o));
+
+    // 고정 스테이지에서 종류별 견본을 모음 (크기·체력·무게가 실제 게임 값)
+    const tpls = {}, bhTpls = [];
+    STAGE_DEFS.slice(0, CAMPAIGN_COUNT).forEach(dd => {
+      dd.waxes.forEach(w => (tpls[w.type] = tpls[w.type] || []).push(w));
+      dd.blackheads.forEach(b => bhTpls.push(b));
+    });
+    const tpl = type => clone(tpls[type][Math.floor(rnd() * tpls[type].length)]);
+
+    // 1) 주 귀지 종류 고르기 (대왕귀지와 고막 밀착 귀지는 둘 다 가운데라 함께 나오지 않게)
+    const K = pickN(R.mainKinds);
+    const chosen = [];
+    shuffle(Object.keys(RAND_KINDS)).forEach(k => {
+      if (chosen.length >= K) return;
+      if ((k === 'eardrum_flake' && chosen.includes('ear_cast')) || (k === 'ear_cast' && chosen.includes('eardrum_flake'))) return;
+      chosen.push(k);
+    });
+
+    // 2) 항목 만들기. core = 줄이면 안 되는 것, 나머지는 상한을 넘으면 무작위로 뺌
+    const items = [];   // { w, cost, core, bh }
+    chosen.forEach(k => {
+      const spec = RAND_KINDS[k], n = pickN(spec.n);
+      for (let i = 0; i < n; i++) items.push({ w: tpl(k), cost: spec.cost, core: i === 0 });
+      if (spec.bh) { const m = pickN(spec.bh); for (let i = 0; i < m; i++) items.push({ w: clone(bhTpls[Math.floor(rnd() * bhTpls.length)]), cost: BH_COST, core: i === 0, bh: true }); }
+      if (spec.sticky) { const m = pickN(spec.sticky); for (let i = 0; i < m; i++) items.push({ w: tpl('sticky'), cost: STICKY_COST, core: false }); }
+    });
+    Object.entries(RAND_FILLERS).forEach(([k, spec]) => {
+      if (rnd() >= spec.p) return;
+      const n = pickN(spec.n);
+      for (let i = 0; i < n; i++) items.push({ w: tpl(k), cost: spec.cost, core: false });
+    });
+    const total = () => ({ n: items.length, cost: items.reduce((a, it) => a + it.cost, 0) });
+    while (total().n > R.maxItems || total().cost > R.maxCost) {
+      const removable = items.filter(it => !it.core);
+      if (!removable.length) break;
+      items.splice(items.indexOf(removable[Math.floor(rnd() * removable.length)]), 1);
+    }
+
+    // 3) 배치: 가운데에 놓이는 귀지 → 필수(core) 귀지 → 나머지 순으로, 큰 것부터. 간격을 점점 줄여가며 자리를 찾고,
+    //    그래도 안 나면 그 귀지는 뺌 (겹쳐 놓지는 않음)
+    const V = VARIETY, margin = V.margin + 0.04;
+    const placed = [];
+    const rank = it => (CENTER_TYPES.includes(it.w.type) ? 0 : it.core ? 1 : 2);
+    const order = items.slice().sort((a, b) => rank(a) - rank(b) || b.w.size - a.w.size);
+    const out = [];
+    order.forEach(it => {
+      const o = it.w;
+      const isCenter = CENTER_TYPES.includes(o.type);
+      let pos = null;
+      for (const f of [R.fillerSep, 1.0, 0.85, 0.7]) {
+        for (let t = 0; t < 250 && !pos; t++) {
+          const cand = isCenter ? { x: 0.5 + (rnd() - 0.5) * 0.04, y: 0.5 + (rnd() - 0.5) * 0.04 }
+            : it.bh ? { x: margin + rnd() * (1 - 2 * margin), y: 0.5 + rnd() * (0.82 - 0.5) }
+            : { x: margin + rnd() * (1 - 2 * margin), y: margin + rnd() * (1 - 2 * margin) };
+          if (placed.every(p => Math.hypot(cand.x - p.x, cand.y - p.y) >= f * V.sepRatio * (p.size + o.size) / V.sepRef)) pos = cand;
+        }
+        if (pos) break;
+      }
+      if (!pos) return;
+      o.x = Math.round(pos.x * 1000) / 1000;
+      o.y = Math.round(pos.y * 1000) / 1000;
+      placed.push({ x: o.x, y: o.y, size: o.size });
+      out.push(it);
+    });
+
+    // 4) 환자 정보·이동 횟수·거인 포만 기준
+    const waxes = out.filter(it => !it.bh).map(it => it.w);
+    const blackheads = out.filter(it => it.bh).map(it => it.w);
+    const cost = out.reduce((a, it) => a + it.cost, 0);
+    const hasCast = waxes.some(w => w.type === 'ear_cast');
+    const mainNames = chosen.map(k => RAND_KINDS[k].name);
+    const shown = mainNames.length > 3 ? mainNames.slice(0, 3).join(' + ') + ' 외' : mainNames.join(' + ');
+    randomCount++;
+    const def = {
+      id: 100 + randomCount,
+      title: '랜덤 진료: ' + shown,
+      patient: '#R' + String(randomCount).padStart(2, '0') + ' [랜덤] ' + shown,
+      depth: (14 + rnd() * 8).toFixed(1) + ' mm',
+      maxMoves: Math.max(R.movesMin, Math.round(R.movesBase + R.movesPerCost * cost)),
+      dropsAmmo: hasCast ? 3 : 2,
+      targetWeight: Math.round((waxes.reduce((a, w) => a + (w.weight || 0), 0) + blackheads.reduce((a, b) => a + (b.weight || 0), 0)) * 100) / 100,
+      description: '🎲 오늘의 랜덤 환자: ' + shown + '! ' + chosen.slice(0, 2).map(k => RAND_HINT[k]).join(' / ') + (chosen.length > 2 ? ' …' : ''),
+      startTool: RAND_KINDS[chosen[0]].tool,
+      waxes, blackheads
+    };
+    STAGE_DEFS[RANDOM_INDEX] = def;
+    return def;
+  }
+
   // 시작할 때마다 새로 만든 작업용 복사본 (STAGES[i] 는 initStage 에서 새로 채워짐)
+  STAGE_DEFS.push(JSON.parse(JSON.stringify(STAGE_DEFS[0])));   // 랜덤 진료 자리(처음엔 임시)
   const STAGES = STAGE_DEFS.map(d => JSON.parse(JSON.stringify(d)));
+  generateRandomStage();
 
   let currentWaxes = [];
   let currentBlackheads = [];
@@ -834,6 +970,8 @@
           isCracked: false,
           hairCut: w.hairCut !== undefined ? w.hairCut : true,
           peeled: !!w.peeled,
+          sebumLength: w.sebumLength || 0, // 낭종 압출 진행도 (빠져 있으면 NaN 이 되어 영영 안 터졌음)
+          popped: !!w.popped,
           liftProgress: 0,     // 귀이개로 가장자리를 들어올린 정도 (0~1)
           liftTheta: null,     // 들어올리는 모서리의 각도 (귀지 기준 타원 각도)
           lifted: false,
@@ -889,7 +1027,17 @@
   // --- 스테이지 선택 모달 렌더링 ---
   function buildStageSelectList() {
     stageCaseListEl.innerHTML = '';
-    STAGES.forEach((st, idx) => {
+    const rnd = document.createElement('div');
+    rnd.className = `stage-case-item ${currentStageIndex >= CAMPAIGN_COUNT ? 'active' : ''}`;
+    rnd.innerHTML = `
+        <div class="case-info">
+          <span class="case-title">🎲 랜덤 진료</span>
+          <span class="case-desc">기존 귀지 종류를 무작위로 조합한 새 환자! 누를 때마다 다른 조합이 나옵니다.</span>
+        </div>
+        <div class="case-badges"><span class="badge-tag">매번 다름</span></div>`;
+    rnd.addEventListener('click', () => { modalStageSelect.classList.add('hidden'); startRandomStage(); });
+    stageCaseListEl.appendChild(rnd);
+    STAGES.slice(0, CAMPAIGN_COUNT).forEach((st, idx) => {
       const item = document.createElement('div');
       item.className = `stage-case-item ${idx === currentStageIndex ? 'active' : ''}`;
       item.innerHTML = `
@@ -908,6 +1056,11 @@
       });
       stageCaseListEl.appendChild(item);
     });
+  }
+
+  function startRandomStage() {
+    generateRandomStage();
+    initStage(RANDOM_INDEX);
   }
 
   // --- 스테이지 초기화 ---
@@ -930,7 +1083,7 @@
     remainingDropsAmmo = stage.dropsAmmo || 3;
 
     // 1단계 외이 처방전 미션 초기화
-    const templateMissions = STAGE_MISSIONS[index % STAGE_MISSIONS.length];
+    const templateMissions = STAGE_MISSIONS[(index < CAMPAIGN_COUNT ? index : Math.floor(Math.random() * STAGE_MISSIONS.length)) % STAGE_MISSIONS.length];
     // 팅글 도구(깃털·말총 귀솔·소리굽쇠) 중 하나만 무작위로: 나머지 둘의 미션은 빼고, 고른 도구 미션이 없으면 넣음
     tingleTool = TINGLE_TOOLS[Math.floor(Math.random() * TINGLE_TOOLS.length)];
     currentMissions = templateMissions
@@ -1118,7 +1271,9 @@
 
     // 스테이지 유형에 따른 기본 도구 세팅
     const stage = STAGES[currentStageIndex];
-    if (stage.id === 1) {
+    if (stage.startTool) {
+      setTool(stage.startTool); // 랜덤 진료: 첫 번째 귀지에 맞는 도구
+    } else if (stage.id === 1) {
       setTool('scissors'); // 베트남 이발소 털 자르기
     } else if (stage.id === 5) {
       setTool('extractor'); // 피지 낭종
@@ -6247,10 +6402,18 @@
       initStage(0);
     });
 
+    if (btnRandomStart) btnRandomStart.addEventListener('click', () => {
+      window.asmrAudio.init();
+      window.asmrAudio.ensureContext();
+      modalStart.classList.add('hidden');
+      startRandomStage();
+    });
+
     btnNextStage.addEventListener('click', () => {
       modalClear.classList.add('hidden');
       modalClear.classList.remove('active');
-      const nextIdx = (currentStageIndex + 1) % STAGES.length;
+      if (currentStageIndex >= CAMPAIGN_COUNT) { startRandomStage(); return; } // 랜덤 진료는 계속 새 조합
+      const nextIdx = (currentStageIndex + 1) % CAMPAIGN_COUNT;
       initStage(nextIdx);
     });
 
