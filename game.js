@@ -498,7 +498,7 @@
   // ============================================================
   // 7대 다채로운 임상 & 채이르 스테이지 (이비인후과 & 베트남 이발소)
   // ============================================================
-  const STAGES = [
+  const STAGE_DEFS = [
     {
       id: 1,
       title: '베트남 이발소 귓털 엉킴 귀지',
@@ -637,6 +637,90 @@
     }
   ];
 
+  // ============================================================
+  // A1. 스테이지 값 랜덤화: 같은 스테이지도 시작할 때마다 배치·크기·색·체력이 달라짐
+  //     원본(STAGE_DEFS)은 그대로 두고, 시작할 때마다 새 복사본을 만들어 STAGES 에 넣어 씀.
+  //     손맛 조정처럼 수치는 아래 VARIETY 만 바꾸면 됩니다.
+  // ============================================================
+  const VARIETY = {
+    pos: 0.06,           // 귀지 위치를 흔드는 폭 (0~1 비율 좌표)
+    posCenter: 0.025,    // 귓구멍 가운데에 놓이는 귀지(고막 밀착·대왕귀지)는 조금만
+    size: 0.15,          // 크기 ±비율
+    hp: 0.10,            // 체력 ±비율
+    color: 0.08,         // 색 밝기 ±비율 (#rrggbb 색만)
+    mirror: true,        // 좌우·상하 뒤집기 (배치가 거울상으로 바뀜)
+    sepRatio: 0.6,       // 귀지끼리 최소 간격 = 두 크기 합 × 이 값 (비율 좌표로 환산)
+    sepRef: 300,         // 비율 좌표 1.0 이 대략 몇 px 인지 (폰 화면 기준으로 넉넉하게)
+    margin: 0.14,        // 화면 가장자리에서 이만큼은 비워 둠
+    tries: 40            // 겹치지 않는 자리를 찾는 시도 횟수
+  };
+  const CENTER_TYPES = ['eardrum_flake', 'ear_cast'];
+  let stageSeed = 0;     // 이번 시작의 무작위 값 (귀 털·클로즈업 모양·귀지 질감이 바뀜)
+
+  function tintColor(c, k) {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c || '');
+    if (!m) return c;
+    const f = h => Math.max(0, Math.min(255, Math.round(parseInt(h, 16) * k)));
+    return '#' + [m[1], m[2], m[3]].map(h => f(h).toString(16).padStart(2, '0')).join('');
+  }
+
+  function variantStage(def) {
+    const V = VARIETY;
+    const st = JSON.parse(JSON.stringify(def));
+    const rnd = () => Math.random();
+    const spread = a => (rnd() * 2 - 1) * a;
+    const flipX = V.mirror && rnd() < 0.5;
+    const flipY = V.mirror && rnd() < 0.5;
+    const clampPos = v => Math.max(V.margin, Math.min(1 - V.margin, v));
+    const oldSum = def.waxes.reduce((a, w) => a + (w.weight || 0), 0) + def.blackheads.reduce((a, b) => a + (b.weight || 0), 0);
+
+    // 크기·체력·색·무게를 먼저 정함
+    const items = [];
+    st.waxes.forEach(w => {
+      const sc = 1 + spread(V.size);
+      w.size = Math.round(w.size * sc);
+      w.weight = Math.round((w.weight || 0.1) * sc * sc * 100) / 100;
+      const hp = Math.max(1, Math.round(w.hp * (1 + spread(V.hp))));
+      w.hp = hp; w.maxHp = hp;
+      w.color = tintColor(w.color, 1 + spread(V.color));
+      items.push({ o: w, center: CENTER_TYPES.includes(w.type) });
+    });
+    st.blackheads.forEach(b => {
+      const sc = 1 + spread(V.size * 0.7);
+      b.size = Math.round(b.size * sc);
+      b.weight = Math.round((b.weight || 0.25) * sc * sc * 100) / 100;
+      items.push({ o: b, center: false });
+    });
+
+    // 큰 것부터 자리를 잡되, 원래 배치보다 더 빽빽해지지는 않게 (원래 간격의 95% 이상은 지킴)
+    const placed = [];
+    items.map((it, i) => ({ it, i })).sort((a, b) => b.it.o.size - a.it.o.size).forEach(({ it }) => {
+      const o = it.o;
+      const bx = flipX ? 1 - o.x : o.x, by = flipY ? 1 - o.y : o.y;
+      const amp = it.center ? V.posCenter : V.pos;
+      let best = { x: clampPos(bx), y: clampPos(by) };
+      for (let t = 0; t < V.tries; t++) {
+        const cand = { x: clampPos(bx + spread(amp)), y: clampPos(by + spread(amp)) };
+        const ok = placed.every(p => {
+          const need = Math.min(V.sepRatio * (p.size + o.size) / V.sepRef, Math.hypot(bx - p.bx, by - p.by) * 0.95);
+          return Math.hypot(cand.x - p.x, cand.y - p.y) >= need;
+        });
+        if (ok) { best = cand; break; }
+      }
+      o.x = Math.round(best.x * 1000) / 1000;
+      o.y = Math.round(best.y * 1000) / 1000;
+      placed.push({ x: o.x, y: o.y, bx, by, size: o.size });
+    });
+
+    // 무게 합이 달라진 만큼 거인 포만 기준도 같이 조정
+    const newSum = st.waxes.reduce((a, w) => a + w.weight, 0) + st.blackheads.reduce((a, b) => a + b.weight, 0);
+    if (oldSum > 0 && def.targetWeight) st.targetWeight = Math.round(def.targetWeight * (newSum / oldSum) * 100) / 100;
+    return st;
+  }
+
+  // 시작할 때마다 새로 만든 작업용 복사본 (STAGES[i] 는 initStage 에서 새로 채워짐)
+  const STAGES = STAGE_DEFS.map(d => JSON.parse(JSON.stringify(d)));
+
   let currentWaxes = [];
   let currentBlackheads = [];
   let totalItemsCount = 0;
@@ -670,7 +754,7 @@
         const px = cx + (w.x - 0.5) * (radius * 1.8);
         const py = cy + (w.y - 0.5) * (radius * 1.8);
         return {
-          id: `w-${idx}`,
+          id: `w-${stageSeed}-${idx}`,
           type: w.type,
           x: px,
           y: py,
@@ -764,6 +848,8 @@
   // --- 스테이지 초기화 ---
   function initStage(index) {
     currentStageIndex = index;
+    stageSeed = Math.floor(Math.random() * 1e9);
+    STAGES[index] = variantStage(STAGE_DEFS[index]); // A1: 매번 다른 배치·크기·색
     const stage = STAGES[index];
 
     gamePhase = 'relax';
@@ -2967,7 +3053,7 @@
     grippedHair = null;
     heldHair = null;
     hairBonusGiven = false;
-    const rnd = mulberry32(hashStr('earhair' + currentStageIndex));
+    const rnd = mulberry32(hashStr('earhair' + currentStageIndex + '#' + stageSeed));
     const add = (x, y, ang, opt = {}) => {
       earHairs.push({
         x, y, ang,
@@ -6117,7 +6203,7 @@
     gamePhase = 'closeup';
     transitionProgress = 1;
     const C = CLOSEUP;
-    const rnd = mulberry32(hashStr('closeup' + currentStageIndex));
+    const rnd = mulberry32(hashStr('closeup' + currentStageIndex + '#' + stageSeed));
     const N = 96;
     const rimJag = [], gapJag = [];
     for (let i = 0; i < N; i++) { rimJag.push(0.96 + (rnd() - 0.5) * 0.06); gapJag.push(1 + (rnd() - 0.5) * 0.35); }
@@ -6127,8 +6213,10 @@
     for (let k = 0; k < 90; k++) speck.push({ a: rnd() * Math.PI * 2, t: 0.05 + rnd() * 0.9, s: 0.5 + rnd() * 1.5, l: rnd() });
     for (let k = 0; k < 26; k++) folds.push({ a: rnd() * Math.PI * 2, t0: 0.05 + rnd() * 0.3, t1: 0.55 + rnd() * 0.4, bend: (rnd() - 0.5) * 0.25 });
     for (let k = 0; k < 3; k++) cracks.push(rnd() * Math.PI * 2);
+    // 가운데 갈라진 틈의 모양도 매번 조금씩 다르게
+    const gp = { rx: C.gapRx * (0.85 + rnd() * 0.35), ry: C.gapRy * (0.85 + rnd() * 0.3), tilt: C.gapTilt + (rnd() - 0.5) * 1.4 };
     closeup = {
-      N, rimJag: smooth(rimJag), gapJag: smooth(smooth(gapJag)), speck, folds, cracks,
+      gp, N, rimJag: smooth(rimJag), gapJag: smooth(smooth(gapJag)), speck, folds, cracks,
       roll: new Array(C.segments).fill(0),
       t0: performance.now(), outT0: 0,
       gone: new Array(C.segments).fill(false),
@@ -6229,8 +6317,8 @@
   // 각도별 테두리(벽) 반지름, 가운데 틈 반지름, 말린 정도
   function cuRim(a) { return cuSample(closeup.rimJag, a); }
   function cuGap(a) {
-    const C = CLOSEUP, b = a - C.gapTilt;
-    const e = 1 / Math.sqrt((Math.cos(b) / C.gapRx) ** 2 + (Math.sin(b) / C.gapRy) ** 2);
+    const C = CLOSEUP, gp = closeup.gp || { rx: C.gapRx, ry: C.gapRy, tilt: C.gapTilt }, b = a - gp.tilt;
+    const e = 1 / Math.sqrt((Math.cos(b) / gp.rx) ** 2 + (Math.sin(b) / gp.ry) ** 2);
     return e * cuSample(closeup.gapJag, a);
   }
   function cuRoll(a) {
