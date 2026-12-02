@@ -110,7 +110,7 @@
   let currentStageIndex = 0;
   let gamePhase = 'relax'; // 'relax' | 'transition' | 'procedure'
   let activeTool = 'cloud_knife';
-  let mouse = { x: 0, y: 0, prevX: 0, prevY: 0, isDown: false, isInside: false };
+  let mouse = { x: 0, y: 0, prevX: 0, prevY: 0, isDown: false, isInside: false, isTouch: false };
 
   let tension = 100;
   let pain = 0;
@@ -309,9 +309,18 @@
     return Math.pow((x - 30) / 110, 2) + Math.pow(y / 200, 2) < 1;
   }
 
+  // 터치로 핀셋을 쓸 때는 손가락이 끝을 가리므로, 핀셋 끝(조준점)을 손가락보다 위에 둠
+  function aimPoint() {
+    const up = (mouse.isTouch && gamePhase === 'relax' && activeTool === 'tweezers' && relaxHeld === 'tweezers') ? HAIR_TUNING.touchAimUp : 0;
+    return { x: mouse.x, y: Math.max(0, mouse.y - up) };
+  }
+  function hairGripRadius() { return HAIR_TUNING.gripRadius * (mouse.isTouch ? HAIR_TUNING.touchGripMul : 1); }
+  function hairBreakSpeed() { return HAIR_TUNING.breakSpeed * (mouse.isTouch ? HAIR_TUNING.touchBreakMul : 1); }
+
   function mouseToEar(rect) {
     const s = Math.min(rect.width, rect.height) / 460;
-    return { x: (mouse.x - rect.width / 2) / s, y: (mouse.y - rect.height / 2) / s };
+    const a = aimPoint();
+    return { x: (a.x - rect.width / 2) / s, y: (a.y - rect.height / 2) / s };
   }
 
   function seedSkin() {
@@ -3281,6 +3290,10 @@
   // ============================================================
   const HAIR_TUNING = {
     gripRadius: 13,     // 털에서 이 거리 안을 집어야 잡힘
+    touchAimUp: 64,     // 터치할 때 핀셋 끝을 손가락보다 이만큼(px) 위에 둠 (손가락이 끝을 가리지 않게). 0 이면 끔
+    touchGripMul: 1.6,  // 터치는 집는 범위를 이만큼 넓힘
+    touchBreakMul: 1.8, // 터치는 끊어지는 속도 기준을 이만큼 넉넉하게 (손가락은 마우스보다 빠르고 흔들림)
+    touchLatchMs: 140,  // 터치: 조준 링이 털 위에 이만큼(ms) 머물면 자동으로 집힘
     pluckDist: 30,      // 이만큼 당기면 모근째 뽑힘
     breakSpeed: 4,      // 이 속도(귓바퀴 좌표 기준 프레임당, 부드럽게 평균)보다 휙 당기면 끊어짐
     breakAfter: 0.3,    // 당김 정도가 이 이상일 때만 끊어짐 판정 (살짝 잡자마자 끊기지 않게)
@@ -3294,6 +3307,8 @@
   };
   const earHairs = [];        // {x,y,ang,len,curl,th,plucked,broken}
   let grippedHair = null;     // {h, sx, sy, px, py, speed}
+  let hairAimHinted = false;  // 터치 안내 문구를 이미 보여줬는지
+  let hairLatch = null;       // 터치 자동 집기: {h, t0} 링이 한 털 위에 머문 시작 시각
   let heldHair = null;        // 뽑혀서 핀셋에 들린 털 (화면 좌표)
   const fallingHairs = [];    // 떨어지는 털 (화면 좌표)
   const follicleMarks = [];   // 뽑힌 자리 붉은 점 {x,y,a}
@@ -3521,7 +3536,7 @@
 
   function tryGripHair(earPt) {
     const T = HAIR_TUNING;
-    let best = null, bestD = T.gripRadius;
+    let best = null, bestD = hairGripRadius();
     earHairs.forEach(h => {
       if (h.plucked) return;
       hairPoints(h).forEach(p => {
@@ -3535,6 +3550,77 @@
     window.asmrAudio.startPeelPull(1.6);
     showFloatingFeedback('털을 집었다! 천천히 당기세요 🤏', mouse.x, mouse.y - 28, '#00e676');
     return true;
+  }
+
+  // 가장 가까운 안 뽑힌 털 (조준 링이 닿는 범위 안일 때만)
+  function hairNear(earPt) {
+    let best = null, bestD = hairGripRadius();
+    earHairs.forEach(h => {
+      if (h.plucked) return;
+      hairPoints(h).forEach(p => {
+        const d = Math.hypot(p.x - earPt.x, p.y - earPt.y);
+        if (d < bestD) { bestD = d; best = h; }
+      });
+    });
+    return best;
+  }
+
+  // 터치: 누른 채로 조준 링을 끌어 털 위에 잠깐 머물면 자동으로 집힘 (손가락이 끝을 가려도 조준할 수 있게)
+  function updateHairLatch(earPt) {
+    // 뽑은 털을 든 동안에는 자동으로 다음 털을 집지 않음 (손을 뗀 뒤 다시 조준)
+    if (!(mouse.isDown && mouse.isTouch && activeTool === 'tweezers' && relaxHeld === 'tweezers' && !pickAnim && !relaxPouchPress) || heldHair) { hairLatch = null; return; }
+    const h = hairNear(earPt);
+    if (!h) { hairLatch = null; return; }
+    const now = performance.now();
+    if (!hairLatch || hairLatch.h !== h) { hairLatch = { h, t0: now }; return; }
+    if (now - hairLatch.t0 >= HAIR_TUNING.touchLatchMs) { hairLatch = null; tryGripHair(earPt); }
+  }
+
+  // 조준 링: 핀셋 끝 표시. 털 위에 올라가면 초록색, 털을 잡으면 속도 게이지
+  function drawHairAim() {
+    if (gamePhase !== 'relax' || relaxHeld !== 'tweezers' || pickAnim || mouse.x === undefined) return;
+    const rect = canvas.getBoundingClientRect();
+    const ap = aimPoint();
+    const T = HAIR_TUNING;
+    ctx.save();
+    // 손가락과 핀셋 끝을 잇는 점선 (터치로 위로 띄웠을 때)
+    if (ap.y < mouse.y - 4 && mouse.isDown) {
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(mouse.x, mouse.y); ctx.lineTo(ap.x, ap.y + 10); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const g = grippedHair;
+    if (g) {
+      const R = 16;
+      const f = Math.min(1.2, g.speed / hairBreakSpeed());
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.beginPath(); ctx.arc(ap.x, ap.y, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = f < 0.6 ? '#00e676' : (f < 0.9 ? '#ffcc33' : '#ff3d71');
+      ctx.beginPath(); ctx.arc(ap.x, ap.y, R, -Math.PI / 2, -Math.PI / 2 + Math.min(1, f) * Math.PI * 2); ctx.stroke();
+      // 얼마나 당겼는지 (뿌리째 뽑히려면 한 바퀴)
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath(); ctx.arc(ap.x, ap.y, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.min(1, g.pull) * Math.PI * 2); ctx.stroke();
+    } else if (!heldHair) {
+      const earPt = mouseToEar(rect);
+      const near = hairNear(earPt);
+      const R = near ? 11 : 8;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = near ? '#00e676' : 'rgba(255, 255, 255, 0.75)';
+      ctx.beginPath(); ctx.arc(ap.x, ap.y, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = near ? 'rgba(0, 230, 118, 0.35)' : 'rgba(255, 255, 255, 0.0)';
+      if (near) { ctx.beginPath(); ctx.arc(ap.x, ap.y, R, 0, Math.PI * 2); ctx.fill(); }
+      // 링이 털 위에 머무는 동안 차오르는 호 (터치 자동 집기)
+      if (near && hairLatch && hairLatch.h === near) {
+        const k = Math.min(1, (performance.now() - hairLatch.t0) / T.touchLatchMs);
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ap.x, ap.y, R + 4, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   function releaseHairGrip() {
@@ -3551,11 +3637,11 @@
     const fm = Math.hypot(earPt.x - g.px, earPt.y - g.py);
     g.px = earPt.x;
     g.py = earPt.y;
-    g.speed = g.speed * 0.5 + fm * 0.5;
+    g.speed = g.speed * 0.7 + fm * 0.3; // 터치 떨림에 한 번 튄 값으로 끊어지지 않게 조금 더 부드럽게
     g.pull = Math.min(1.2, Math.hypot(earPt.x - g.sx, earPt.y - g.sy) / T.pluckDist);
     window.asmrAudio.setPeelTension(g.pull, g.speed * 2);
 
-    if (g.speed > T.breakSpeed && g.pull > T.breakAfter) {
+    if (g.speed > hairBreakSpeed() && g.pull > T.breakAfter) {
       // 휙 당겨서 털이 중간에 끊어짐 → 짧은 그루터기가 남음
       const h = g.h;
       releaseHairGrip();
@@ -3596,7 +3682,8 @@
 
   function dropHeldHair() {
     if (!heldHair) return;
-    fallingHairs.push({ x: mouse.x, y: mouse.y, vx: (Math.random() - 0.5) * 1.5, vy: -0.5, rot: Math.PI / 2, vr: (Math.random() - 0.5) * 0.08, alpha: 1, ...heldHair });
+    const ap = aimPoint();
+    fallingHairs.push({ x: ap.x, y: ap.y, vx: (Math.random() - 0.5) * 1.5, vy: -0.5, rot: Math.PI / 2, vr: (Math.random() - 0.5) * 0.08, alpha: 1, ...heldHair });
     heldHair = null;
   }
 
@@ -3769,7 +3856,7 @@
     };
     if (heldHair) {
       if (!mouse.isDown || activeTool !== 'tweezers' || gamePhase !== 'relax') dropHeldHair();
-      else drawOne(mouse.x, mouse.y, Math.PI / 2 + 0.3, heldHair, 1);
+      else { const ap = aimPoint(); drawOne(ap.x, ap.y, Math.PI / 2 + 0.3, heldHair, 1); }
     }
     for (let i = fallingHairs.length - 1; i >= 0; i--) {
       const f = fallingHairs[i];
@@ -4867,7 +4954,8 @@
       if (relaxHeld === 'tuning_fork' && mouse.isDown) { jx = (Math.random() - 0.5) * 2; jy = (Math.random() - 0.5) * 2; }
       if (!mouse.isDown) earBrushIn *= 0.85;
       const sink = relaxHeld === 'ear_brush' ? earBrushIn * 0.12 : 0;
-      drawHeldTool(relaxHeld, mouse.x + jx, mouse.y + jy, 1 - pressAmt * 0.04 - sink, HELD_ANGLE + pressAmt * 0.05, 0, 0, L);
+      const ap = aimPoint();
+      drawHeldTool(relaxHeld, ap.x + jx, ap.y + jy, 1 - pressAmt * 0.04 - sink, HELD_ANGLE + pressAmt * 0.05, 0, 0, L);
     }
   }
 
@@ -5683,6 +5771,7 @@
       const pressTarget = (mouse.isDown && mouse.isInside && activeTool !== 'tuning_fork' && activeTool !== 'tweezers' && inEar(earPt.x, earPt.y)) ? 1 : 0;
       // [핀셋] 굵은 털 뽑는 중
       if (grippedHair) updateHairPull(earPt);
+      else updateHairLatch(earPt);
       skinPress.depth += (pressTarget - skinPress.depth) * 0.25;
       for (let i = skinFlush.length - 1; i >= 0; i--) {
         skinFlush[i].a -= 0.0003;
@@ -6211,9 +6300,11 @@
       if (e.touches && e.touches.length > 0) {
         mouse.x = e.touches[0].clientX - rect.left;
         mouse.y = e.touches[0].clientY - rect.top;
+        mouse.isTouch = true;
       } else {
         mouse.x = e.clientX - rect.left;
         mouse.y = e.clientY - rect.top;
+        mouse.isTouch = false;
       }
     }
 
@@ -6237,7 +6328,10 @@
         else if (activeTool === 'guasha') window.asmrAudio.playGuaShaScrape();
         else if (activeTool === 'tweezers') {
           const rect = canvas.getBoundingClientRect();
-          if (!tryGripHair(mouseToEar(rect))) showDialog('굵은 털 바로 위를 집어야 해요 🤏 (털 뿌리 쪽을 집으면 잘 잡혀요)');
+          if (!tryGripHair(mouseToEar(rect))) {
+            if (!mouse.isTouch) showDialog('굵은 털 바로 위를 집어야 해요 🤏 (털 뿌리 쪽을 집으면 잘 잡혀요)');
+            else if (!hairAimHinted) { hairAimHinted = true; showDialog('핀셋 끝은 손가락 위쪽에 있어요 🤏 누른 채로 끌어서 링이 초록색이 되면 털이 잡혀요', 4200); }
+          }
         }
         return;
       }
@@ -7187,6 +7281,7 @@
     if (performance.now() >= hitStopUntil) handleToolInteraction();
     updateAndDrawParticles();
     drawLooseHairs();
+    drawHairAim();
     if (gamePhase === 'relax') drawRelaxHands(rect);
     if (gamePhase === 'closeup') drawCloseupHand(rect);
     drawToolCursor();
