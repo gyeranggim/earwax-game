@@ -104,6 +104,7 @@
   const modalFail = document.getElementById('modal-fail');
   const failCleanEl = document.getElementById('fail-clean');
   const btnRetryFail = document.getElementById('btn-retry-fail');
+  const btnRestartFail = document.getElementById('btn-restart-fail');
 
   const modalStageSelect = document.getElementById('modal-stage-select');
   const stageCaseListEl = document.getElementById('stage-case-list');
@@ -1127,7 +1128,7 @@
           creep: !!w.creep,        // 번지는 곰팡이: 시간이 지나면 커지고 닦는 횟수가 늘어남
           level: 0, wipes: 0, creepT: 0, baseSize: w.size * sizeK,
           opened: false,           // 이물 품은 마개: 열렸는지
-          spriteKey: pickSprite(w), // 사진 변주
+          spriteKey: (w.spriteKey = pickSprite(w)), // 사진 변주 (스테이지에도 기억해 내시경 재도전 때 그대로 유지)
           grains: w.grains || 0, grainMax: w.grains || 0, // 부스러기 군집: 남은 알갱이
           stuck: false,            // 미끄러운 귀지: 연화제로 붙였는지
           twinKey: w.twinKey,      // 쌍둥이 연결 귀지: 짝과 같은 값
@@ -1142,6 +1143,7 @@
           peelTension: 0,
           weight: w.weight || 0.1,
           detached: w.detached,
+          startDetached: !!w.detached, // 처음부터 떨어진 채 시작하는 귀지(쌍둥이·부스러기 군집): 화면 크기가 바뀌면 자리를 다시 계산
           angle: (Math.random() - 0.5) * 0.3,
           scale: 1.0,
           isRemoved: false
@@ -1166,10 +1168,11 @@
       // 이미 생성되어 있는 경우 화면 중심 및 크기에 맞춰 위치 보정 (떼어내서 드래그 중인 것 제외)
       stage.waxes.forEach((w, idx) => {
         const cw = currentWaxes[idx];
-        if (cw && !cw.isRemoved && !cw.detached && cw !== grippedWax) {
+        if (cw && !cw.isRemoved && (!cw.detached || (cw.startDetached && !cw.extracted)) && cw !== grippedWax) {
           cw.x = cx + (w.x - 0.5) * (radius * 1.8);
           cw.y = cy + (w.y - 0.5) * (radius * 1.8);
           cw.size = w.size * sizeK;
+          if (cw.type === 'twin') cw.strandLen = 0;   // 가닥 길이도 새 간격으로 다시 잼
           if (cw.creep) { cw.baseSize = cw.size; cw.size *= 1 + MOLD_TUNING.growK * (cw.level || 0); }
         }
       });
@@ -1515,6 +1518,77 @@
     }, 16);
   }
 
+  let procedureEntryScore = 0;
+  // 스테이지 유형에 따른 기본 도구 세팅
+  function setProcedureStartTool(stage) {
+    if (stage.startTool) {
+      setTool(stage.startTool); // 랜덤 진료: 첫 번째 귀지에 맞는 도구
+    } else if (stage.id === 1) {
+      setTool('scissors'); // 베트남 이발소 털 자르기
+    } else if (stage.id === 5) {
+      setTool('extractor'); // 피지 낭종
+    } else {
+      setTool('pick');
+    }
+  }
+
+  // 내시경(2단계)에서 실패했을 때: 마사지·귓구멍 클로즈업은 건너뛰고, 같은 환자(같은 배치)로 내시경부터 다시
+  function retryProcedure() {
+    const stage = STAGES[currentStageIndex];
+    modalFail.classList.add('hidden');
+    modalClear.classList.add('hidden');
+    modalClear.classList.remove('active');
+    if (!stage || gamePhase !== 'procedure') { initStage(currentStageIndex); return; }
+
+    pain = 0;
+    penaltyExtra = 0;
+    maxMoves = stage.maxMoves;
+    remainingMoves = stage.maxMoves;
+    remainingDropsAmmo = maxDropsAmmo;
+    grippedWax = null;
+    grippedPeel = null;
+    grippedCast = null;
+    castFlashAt = 0;
+    castMuffled = false;
+    if (window.asmrAudio.setMuffle) window.asmrAudio.setMuffle(false, 0.05);
+    if (window.asmrAudio.stopPeelPull) window.asmrAudio.stopPeelPull();
+    peelScars.length = 0;
+    hitStopUntil = 0;
+    shakeUntil = 0;
+    particles.length = 0;
+    bubbles.length = 0;
+    tingles.length = 0;
+    blings.length = 0;
+    trayItems.length = 0;
+    currentTotalWeight = 0;
+    score = procedureEntryScore;
+    updateScoreUI();
+
+    // 거인(괴물) 먹이통·입 상태 처음처럼
+    if (giantFullnessFillEl) giantFullnessFillEl.style.width = '0%';
+    if (giantFedCountEl) giantFedCountEl.textContent = '섭취 0개';
+    if (giantFedWeightEl) giantFedWeightEl.textContent = '0.00g 삼킴';
+    monsterState = 'OPEN';
+    monsterCycleTimer = 7.0;
+    monsterChewTimer = 0;
+
+    // 귀지·블랙헤드를 같은 배치로 다시 만듦
+    currentWaxes = [];
+    currentBlackheads = [];
+    recalcWaxPositions();
+    totalItemsCount = currentWaxes.length + currentBlackheads.length;
+    updateCleanProgress();
+
+    updatePainUI();
+    updateMovesUI();
+    updateDropsAmmoUI();
+    updateTrayUI();
+    setProcedureStartTool(stage);
+    window.asmrAudio.playRelaxDing();
+    showFloatingFeedback('🔁 같은 환자, 내시경부터 다시 도전!', canvas.getBoundingClientRect().width / 2, 160, '#00d2ff');
+    showDialog('같은 환자를 내시경부터 다시 시작해요. 이번엔 횟수를 아껴 보세요 💪', 3200);
+  }
+
   function enterProcedurePhase() {
     gamePhase = 'procedure';
     showCloseupTools(false);
@@ -1534,17 +1608,8 @@
     toolsProcedureEl.classList.remove('hidden');
     setPouchMode(false);
 
-    // 스테이지 유형에 따른 기본 도구 세팅
-    const stage = STAGES[currentStageIndex];
-    if (stage.startTool) {
-      setTool(stage.startTool); // 랜덤 진료: 첫 번째 귀지에 맞는 도구
-    } else if (stage.id === 1) {
-      setTool('scissors'); // 베트남 이발소 털 자르기
-    } else if (stage.id === 5) {
-      setTool('extractor'); // 피지 낭종
-    } else {
-      setTool('pick');
-    }
+    procedureEntryScore = score;   // 내시경에서 실패해 다시 도전할 때 이 점수로 되돌림
+    setProcedureStartTool(STAGES[currentStageIndex]);
 
     showFloatingFeedback('🎯 내시경 진입 완료! 도구 횟수와 한정된 연화제를 활용하세요', canvas.getBoundingClientRect().width / 2, 160, '#00d2ff');
   }
@@ -7404,7 +7469,9 @@
       initStage(currentStageIndex);
     });
 
-    btnRetryFail.addEventListener('click', () => {
+    // 실패 후: 기본은 내시경부터 바로 다시, 원하면 마사지부터 처음부터
+    btnRetryFail.addEventListener('click', retryProcedure);
+    if (btnRestartFail) btnRestartFail.addEventListener('click', () => {
       modalFail.classList.add('hidden');
       initStage(currentStageIndex);
     });
