@@ -7587,7 +7587,8 @@
     // 모양·색 고르기 (매번 달라지도록 시드와 별개로 무작위)
     const kind = (closeupForce && closeupForce.kind) || pickWeighted(CLOSEUP_KINDS, Math.random);
     const palKey = (closeupForce && closeupForce.pal) || pickWeighted(CLOSEUP_PALS, Math.random);
-    const traitKey = (closeupForce && closeupForce.trait) || pickWeighted(CLOSEUP_TRAITS, Math.random);
+    let traitKey = (closeupForce && closeupForce.trait) || pickWeighted(CLOSEUP_TRAITS, Math.random);
+    if (!closeupForce && kind === 'scatter' && traitKey === 'layered') traitKey = 'none';   // 조각이 많은데 겹까지 있으면 너무 지루함
     const trait = CLOSEUP_TRAITS[traitKey];
     // 가운데 갈라진 틈의 모양도 매번 조금씩 다르게 (마개는 거의 막힘, 얇은 띠는 크게 뚫림)
     const gp = { rx: C.gapRx * (0.85 + rnd() * 0.35), ry: C.gapRy * (0.85 + rnd() * 0.3), tilt: C.gapTilt + (rnd() - 0.5) * 1.4 };
